@@ -336,6 +336,9 @@ class GroupSignals:
     mentioned: bool = False
     """消息是否 @ 了 Bot、或引用了 Bot 发送的消息。"""
 
+    directed_elsewhere: bool = False
+    """消息是否明确 @ 了其他人、或引用了其他人的消息。"""
+
     wake: bool = False
     """框架是否已判定该消息应唤醒 Bot（wake 前缀 / @ / 引用）。"""
 
@@ -345,10 +348,18 @@ class GroupDecision:
     """一次群消息处理决策，由业务域给出、由 harness 落地到事件对象。"""
 
     action: str = "reply"
-    """``interject``（主动插话）/ ``reply``（按既有链路正常回复）/ ``silent``（静默）。"""
+    """``interject``（主动插话）/ ``reply``（按既有链路正常回复）/ ``silent``（静默）/
+    ``take_turn``（被点名，语义等同 reply）/ ``backchannel``（1–6 字短反应，不占话题）/
+    ``hold``（本次犹豫，窗口内的下一条再加权）。"""
 
     reason: str = ""
     """决策原因（日志与状态展示用）。"""
+
+    delay: float = 0.0
+    """发送前的延迟（秒），用于打字节奏与犹豫窗口。"""
+
+    segments: tuple[str, ...] = ()
+    """分段发送的文本；为空表示不分段。"""
 
     attention: float = 0.0
     """注意力得分（0~1），仅用于观测。"""

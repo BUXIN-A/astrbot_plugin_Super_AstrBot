@@ -25,7 +25,14 @@ from typing import Any, Awaitable, Callable, Mapping
 from ..spec.capabilities import as_int
 from ..spec.errors import safe_detail
 from ..storage import ReviewRepository
-from ..support import parse_payload
+from ..support import looks_hostile_expression, parse_payload
+
+_SOURCE_STYLE = "style"
+"""风格样本的来源标记。
+
+刻意用字面量而非 import 拟人化域：审核域只按来源做「内容侧」判定，
+不依赖各来源的落地实现（来源域定义的常量与本值由既有约定保持一致）。
+"""
 from .config import ReviewConfig
 from .prompts import build_prompt, parse_verdict, system_prompt
 
@@ -197,6 +204,14 @@ class AutoReviewService:
             return "reject", "内容过短"
         if len(stripped) > self._config.max_chars:
             return "reject", "内容过长"
+
+        if str(row.get("origin") or "") == _SOURCE_STYLE and looks_hostile_expression(
+            str(payload.get("expression") or stripped)
+        ):
+            # 风格样本的语气门（审核侧兜底）：命令 / 责备 / 反问问责口吻一律驳回。
+            # 学习侧已有同样的准入检查；这里再拦一道，防止旧待审队列或其它写入
+            # 路径把呛人的表达放进样本库（入库后会被 few-shot 回灌、自我强化）。
+            return "reject", "表达带有命令/责备口吻"
 
         if self._config.reject_sensitive and self._hit_sensitive(stripped):
             return "reject", "命中敏感内容"

@@ -25,6 +25,12 @@ class StyleConfig:
 
     enabled: bool = False
     approval_required: bool = DEFAULT_STYLE_APPROVAL
+    tone_filter: bool = True
+    """样本准入的语气卫生：拒绝「命令 / 责备 / 反问问责」口吻的表达。
+
+    默认开启。风格样本会成为 few-shot 表达范例被反复注入，呛人的样本一旦入库
+    会自我强化（同类场景复现同款口吻并生成更过火的变体），因此准入必须从严。
+    """
     max_patterns: int = 200
     min_user_chars: int = 4
     min_bot_chars: int = 2
@@ -43,6 +49,7 @@ class StyleConfig:
                 get_path(config, "persona.style_approval_required", DEFAULT_STYLE_APPROVAL),
                 DEFAULT_STYLE_APPROVAL,
             ),
+            tone_filter=as_bool(get_path(config, "persona.style_tone_filter", True), True),
             max_patterns=as_int(
                 get_path(config, "persona.style_max_patterns", 200), 200, low=10, high=2000
             ),

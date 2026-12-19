@@ -21,6 +21,15 @@ INJECTION_SYSTEM = "system_prompt"
 INJECTION_DISABLED = "disabled"
 
 
+def _as_str_list(value: Any) -> tuple[str, ...]:
+    """把「逗号分隔字符串 / 字符串列表」解析成去空的字符串元组。"""
+    if isinstance(value, (list, tuple)):
+        items = [str(item).strip() for item in value]
+    else:
+        items = [part.strip() for part in str(value or "").replace("，", ",").split(",")]
+    return tuple(item for item in items if item)
+
+
 @dataclass
 class MemoryConfig:
     """记忆域全部可调参数。"""
@@ -29,6 +38,12 @@ class MemoryConfig:
     capture: bool = True
     capture_groups: bool = True
     capture_private: bool = True
+    capture_block: tuple[str, ...] = ()
+    """采集排除名单：匹配「发送者 ID 或昵称关键词」的消息不进缓冲。
+
+    用途：把其他机器人账号（游戏/工具 bot）、播报号挡在反思素材之外——
+    它们的输出不是"对话"，进了缓冲只会污染记忆并拉高反思噪声。
+    """
     default_scope: ScopeType = ScopeType.SESSION
 
     # --- 检索 ---
@@ -47,6 +62,14 @@ class MemoryConfig:
     journal_boost: float = 0.15
     identity_strategy: str = DEFAULT_IDENTITY_STRATEGY
     """用户作用域键的来源策略：sender_id / sender_name / auto（见 ``memory.identity``）。"""
+
+    # --- RiverMemo 波浪算法嫁接（迁移方案 §2，各项独立可关） ---
+    rivermemo_epa_boost: float = 0.15
+    """感应阶段：EPA 共振加权系数（0 = 关闭向量重力扭曲）。"""
+    rivermemo_residual_boost: float = 0.35
+    """分解阶段：残差金字塔补回权重（0 = 关闭二次召回）。"""
+    rivermemo_dynamic_weighting: bool = True
+    """重塑阶段：按查询复杂度动态位移 relevance/recency 权重。"""
 
     # --- 重排序（Rerank） ---
     rerank_enabled: bool = False
@@ -81,6 +104,7 @@ class MemoryConfig:
             capture=as_bool(get_path(config, "memory.capture", True), True),
             capture_groups=as_bool(get_path(config, "memory.capture_groups", True), True),
             capture_private=as_bool(get_path(config, "memory.capture_private", True), True),
+            capture_block=_as_str_list(get_path(config, "memory.capture_block", "")),
             default_scope=ScopeType.parse(get_path(config, "basic.default_scope", "session")),
             identity_strategy=normalize_strategy(
                 get_path(config, "basic.identity_strategy", DEFAULT_IDENTITY_STRATEGY)
@@ -120,6 +144,15 @@ class MemoryConfig:
             journal_boost=as_float(
                 get_path(config, "journal.retrieval_boost", 0.15), 0.15, low=0.0, high=1.0
             ),
+            rivermemo_epa_boost=as_float(
+                get_path(config, "rivermemo.epa_boost", 0.15), 0.15, low=0.0, high=1.0
+            ),
+            rivermemo_residual_boost=as_float(
+                get_path(config, "rivermemo.residual_boost", 0.35), 0.35, low=0.0, high=1.0
+            ),
+            rivermemo_dynamic_weighting=as_bool(
+                get_path(config, "rivermemo.dynamic_weighting", True), True
+            ),
             rerank_enabled=as_bool(get_path(config, "memory.rerank_enabled", False), False),
             rerank_provider_id=as_str(get_path(config, "memory.rerank_provider_id", "")),
             rerank_candidates=as_int(
@@ -155,6 +188,7 @@ class MemoryConfig:
             dedup_similarity=self.dedup_similarity,
             half_life_days=self.half_life_days,
             journal_boost=self.journal_boost,
+            dynamic_weighting=self.rivermemo_dynamic_weighting,
             rerank=RerankSettings(
                 enabled=self.rerank_enabled,
                 fallback=self.rerank_fallback,

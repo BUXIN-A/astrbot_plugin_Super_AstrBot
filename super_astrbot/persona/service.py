@@ -66,6 +66,8 @@ class PersonaService:
         self._clock = clock or (lambda: 0.0)
         self._extra_scope = extra_scope
         """额外的学习/注入作用域解析（MaiBot 增强的「按发送者个性化」）。"""
+        self._variable_resolver: Any | None = None
+        """TVS 变量解析器（``async (text) -> str``，由装配层注入 VariableTable.resolve）。"""
 
         self._style = StyleService(
             config=config.style,
@@ -154,15 +156,25 @@ class PersonaService:
     # 注入
     # ------------------------------------------------------------------ #
 
-    async def inject(self, request: Any, view: EventView) -> str:
-        """把风格示例 / 黑话含义 / 关系语气写成本次请求的临时内容块。"""
+    def set_variable_resolver(self, resolver: Any | None) -> None:
+        """挂载/卸载 TVS 变量解析器（``VariableTable.resolve``），改变一处全局生效。"""
+        self._variable_resolver = resolver
+
+    async def inject(
+        self, request: Any, view: EventView, *, include_style: bool = True
+    ) -> str:
+        """把风格示例 / 黑话含义 / 关系语气写成本次请求的临时内容块。
+
+        ``include_style=False`` 用于群聊已有「本群语感」块时跳过 Bot 自风格样本：
+        两者都是 few-shot，同时注入既重复又可能互相拉扯，还会多花 token。
+        """
         if request is None or not view.text.strip():
             return ""
 
         scope = MemoryScope.for_session(view.umo)
         blocks: list[str] = []
 
-        if self._config.style.enabled:
+        if self._config.style.enabled and include_style:
             selection = await self._style.select(
                 scope, view.text, extra_scope=self.extra_scope(view)
             )
@@ -176,7 +188,10 @@ class PersonaService:
                 blocks.append(block)
 
         if self._config.affinity.enabled:
-            guidance = await self._affinity.guidance(scope, view.sender_id)
+            # 与 observe() 保持同一作用域（user）：好感度跟着人走，不跟群走。
+            guidance = await self._affinity.guidance(
+                MemoryScope.for_user(view.sender_id), view.sender_id
+            )
             block = render_affinity_block(
                 guidance, max_chars=self._config.affinity.max_injected_chars
             )
@@ -185,6 +200,17 @@ class PersonaService:
 
         if not blocks:
             return ""
+
+        # TVS 变量模板（{{var}}）：注入前统一解析，变量改一处全局生效
+        if self._variable_resolver is not None:
+            resolved: list[str] = []
+            for block in blocks:
+                try:
+                    resolved.append(await self._variable_resolver(block))
+                except Exception as exc:  # 解析失败退回原文，不影响注入
+                    self._debug("变量解析失败（保留原文）：%s", exc)
+                    resolved.append(block)
+            blocks = resolved
 
         result = self._injector.inject(request, blocks)
         if not result.applied:

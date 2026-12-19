@@ -292,7 +292,7 @@ def test_upgrade_from_v4_database_adds_identity_columns(tmp_path: Path) -> None:
             ]
             row = (await MemoryRepository(upgraded).export_visible())[0]
             identities = IdentityRepository(upgraded)
-            await identities.observe(umo="umo-a", sender_id="u1", sender_name="谷雨", now=2.0)
+            await identities.observe(umo="umo-a", sender_id="u1", sender_name="测试者", now=2.0)
             observed = await identities.list_all()
             return {
                 "version_before": version_before,
@@ -315,7 +315,7 @@ def test_upgrade_from_v4_database_adds_identity_columns(tmp_path: Path) -> None:
     # 历史行原样可读，只是身份为空（不猜归属）
     assert data["row"]["content"] == "历史记忆"
     assert data["row"]["sender_id"] == "" and data["row"]["origin_umo"] == ""
-    assert data["observed"][0]["sender_name"] == "谷雨"
+    assert data["observed"][0]["sender_name"] == "测试者"
 
 
 def test_memory_list_all_page_and_count_without_status_filter(tmp_path: Path) -> None:

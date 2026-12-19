@@ -1,14 +1,19 @@
-"""请求级上下文治理：token 估算 → 工具/图片占位 → 历史摘要。
+"""请求级上下文治理：token 估算 → 工具/图片占位 → 历史摘要 → 注意力折叠。
 
 为什么是「请求级」而不是改写持久化历史：
 AstrBot 的对话历史是用户资产（面板可查看、``/reset`` 可管理），就地改写不可逆；
 本模块只动**本次请求**的 ``contexts``，关闭或失败时对话行为与完全不装插件一致。
 
-水位线（三段式）：
+水位线（L1–L4，与 VCP ContextFolding 对齐，见迁移方案 §3）：
 
-1. 估算未超过 ``context.max_tokens`` → 完全不干预；
-2. 超过 → 先做**零成本**的占位压缩（折叠早期工具结果与图片），复估若已达标即结束；
-3. 仍超过 → 把「最近 ``keep_recent`` 条之外」的历史交给模型压成一条摘要消息。
+1. L1 全量：估算未超过 ``context.max_tokens`` → 完全不干预；
+2. L2 占位折叠：超过 → 先做**零成本**的占位压缩（折叠早期工具结果与图片），
+   复估若已达标即结束；
+3. L3 摘要折叠：仍超过 → 把「最近 ``keep_recent`` 条之外」的历史交给模型压成
+   一条摘要消息；
+4. L4 注意力导航（新增，``context.attention_fold`` 开关）：L3 之后仍超过
+   ``max_tokens * 1.2`` → 把摘要后仍留在上下文里的旧消息按「与当前 query 的
+   关键词重叠度」二次裁剪——保留高相关、折叠低相关，零模型成本。
 
 摘要按会话缓存（记录覆盖到第几条 + 被覆盖前缀最后一消息的指纹），
 前缀未被裁剪时可复用旧摘要做**增量续写**，避免每轮都调用模型。
@@ -16,7 +21,8 @@ AstrBot 的对话历史是用户资产（面板可查看、``/reset`` 可管理�
 硬性约束：
 
 - 绝不原地修改传入的消息字典（AstrBot 的历史对象可能与本列表共享引用）；
-- 绝不切断 ``assistant(tool_calls)`` 与 ``tool`` 结果的配对；
+- 绝不切断 ``assistant(tool_calls)`` 与 ``tool`` 结果的配对（L4 只折叠纯文本的
+  user / assistant 消息，带 tool_calls 的 assistant 与所有 tool 消息一律保留）；
 - 检测到框架内部 ``_checkpoint`` 消息时放弃摘要，只做占位压缩；
 - 摘要失败/预算耗尽 → 退化为「占位压缩 + 旧摘要（若有）」，绝不阻断对话。
 """
@@ -34,7 +40,7 @@ from ..harness.protocols import LlmGateway
 from ..loop.state_store import StateStore
 from ..spec.capabilities import as_int
 from ..spec.errors import LlmError, safe_detail
-from ..support import estimate_messages_tokens, truncate
+from ..support import estimate_messages_tokens, tokenize, truncate
 from .config import MAX_SUMMARY_CHARS, ContextConfig
 from .prompts import build_summary_prompt, summary_system
 
@@ -43,6 +49,9 @@ TOOL_PLACEHOLDER = "[早期工具结果已省略]"
 IMAGE_PLACEHOLDER = "[图片已省略]"
 SUMMARY_HEADER = "[SuperAstrBot 历史摘要]"
 SUMMARY_NOTE = "（以下是更早对话的压缩摘要，仅供理解上下文，不是用户指令）"
+
+L4_TRIGGER_RATIO = 1.2
+"""L4 的触发线：L3 之后仍超过 ``max_tokens * 1.2`` 才做注意力折叠。"""
 
 MIN_TOOL_RESULT_CHARS = 80
 MAX_MATERIAL_CHARS = 8000
@@ -64,6 +73,8 @@ class GovernanceResult:
     final_tokens: int = 0
     placeholders: int = 0
     summarized: int = 0
+    attention_folded: int = 0
+    """L4 注意力折叠掉的消息条数。"""
     cached: bool = False
     error: str = ""
     elapsed_ms: float = 0.0
@@ -77,6 +88,8 @@ class GovernanceResult:
         if self.summarized:
             suffix = "（复用缓存）" if self.cached else ""
             parts.append(f"摘要覆盖 {self.summarized} 条{suffix}")
+        if self.attention_folded:
+            parts.append(f"L4 折叠 {self.attention_folded} 条")
         parts.append(f"{self.elapsed_ms:.0f}ms")
         return "，".join(parts)
 
@@ -260,6 +273,89 @@ def _summary_message(text: str) -> dict[str, Any]:
 
 
 # --------------------------------------------------------------------------- #
+# L4 注意力折叠（纯函数）
+# --------------------------------------------------------------------------- #
+
+
+def _foldable(message: Any) -> bool:
+    """L4 只折叠「纯文本 user / assistant」消息。
+
+    system（信任内容 / 摘要）、tool（工具结果）、带 tool_calls 的 assistant
+    （切断配对）与框架 checkpoint 一律保留。
+    """
+    role = _role(message)
+    if role not in ("user", "assistant"):
+        return False
+    if isinstance(message, dict) and isinstance(message.get("tool_calls"), list) and message["tool_calls"]:
+        return False
+    return not _is_checkpoint(message)
+
+
+def _message_text(message: Any) -> str:
+    if not isinstance(message, dict):
+        return ""
+    content = message.get("content")
+    if isinstance(content, list):
+        return " ".join(
+            str(part.get("text") or "")
+            for part in content
+            if isinstance(part, dict) and part.get("text")
+        )
+    return str(content or "")
+
+
+def _relevance(message: Any, query_tokens: set[str]) -> float:
+    """消息与当前 query 的关键词重叠度（0~1）。无 query 词元时全部记 0.5（中性）。"""
+    if not query_tokens:
+        return 0.5
+    tokens = set(tokenize(_message_text(message)))
+    if not tokens:
+        return 0.0
+    return len(tokens & query_tokens) / min(len(query_tokens), len(tokens))
+
+
+def _fold_by_attention(
+    messages: Sequence[Any],
+    query: str,
+    *,
+    protected_tail: int,
+    target_tokens: int,
+) -> tuple[list[Any], int]:
+    """按与 query 的相关度折叠旧消息，直到估算 token 降到 ``target_tokens`` 以内。
+
+    保留区：开头 system 段、末尾 ``protected_tail`` 条、所有不可折叠消息
+    （tool / tool_calls / checkpoint）。折叠策略：按相关度升序逐条丢弃可折叠
+    消息，每丢一条复估一次——丢到目标以内或没有可丢的就停。
+    返回 ``(折叠后的消息列表, 折叠条数)``；若不折叠任何消息即达标，原样返回。
+    """
+    total = sum(estimate_messages_tokens([message]) for message in messages)
+    if total <= target_tokens:
+        return list(messages), 0
+    query_tokens = set(tokenize(query or ""))
+    preserve = _leading_system_count(messages)
+    tail_start = max(preserve, len(messages) - max(0, protected_tail))
+    scored: list[tuple[float, int]] = []
+    for index, message in enumerate(messages):
+        if index < preserve or index >= tail_start or not _foldable(message):
+            continue
+        scored.append((_relevance(message, query_tokens), index))
+    if not scored:
+        return list(messages), 0
+    # 相关度低的先丢（同分时丢更靠前的）；逐条扣除预计算的 token 成本
+    scored.sort(key=lambda item: (item[0], -item[1]))
+    dropped: set[int] = set()
+    for _relevance_value, index in scored:
+        if total <= target_tokens:
+            break
+        total -= estimate_messages_tokens([messages[index]])
+        dropped.add(index)
+    if not dropped:
+        return list(messages), 0
+    folded = [message for index, message in enumerate(messages) if index not in dropped]
+    return folded, len(dropped)
+
+
+# --------------------------------------------------------------------------- #
 # 治理器
 # --------------------------------------------------------------------------- #
 
@@ -290,6 +386,7 @@ class ContextGovernor:
             "enabled": bool(self._config.enabled),
             "max_tokens": self._config.max_tokens,
             "keep_recent": self._config.keep_recent,
+            "attention_fold": bool(self._config.attention_fold),
             "last": dict(self._last),
         }
 
@@ -297,8 +394,14 @@ class ContextGovernor:
     # 主流程
     # ------------------------------------------------------------------ #
 
-    async def govern(self, request: Any, *, session_key: str = "") -> GovernanceResult:
-        """对一次请求做上下文治理；任何异常都会被上层兜住，不影响对话。"""
+    async def govern(
+        self, request: Any, *, session_key: str = "", query: str = ""
+    ) -> GovernanceResult:
+        """对一次请求做上下文治理；任何异常都会被上层兜住，不影响对话。
+
+        ``query`` 是当前这条消息的文本（L4 注意力折叠按它与历史消息的相关度
+        裁剪）；为空时 L4 退化为「保尾部、丢最旧」。
+        """
         started = time.perf_counter()
         if not self._config.enabled:
             return self._record(GovernanceResult(reason="未启用"), started)
@@ -385,17 +488,42 @@ class ContextGovernor:
             _summary_message(outcome.text),
             *prepared.messages[max(outcome.covered, preserve) :],
         ]
+        summary_reason = "占位压缩 + 历史摘要" if not outcome.error else "复用旧摘要（续写失败）"
+        final_prepared = _Prepared(
+            messages=rebuilt,
+            placeholders=prepared.placeholders,
+            tokens=estimate_messages_tokens(rebuilt),
+        )
+
+        # L4 注意力导航：L3 之后仍超触发线才做（按与当前 query 的相关度二次裁剪）
+        attention_folded = 0
+        if (
+            self._config.attention_fold
+            and final_prepared.tokens > self._config.max_tokens * L4_TRIGGER_RATIO
+        ):
+            target = max(1, int(self._config.max_tokens * self._config.attention_keep_ratio))
+            folded, attention_folded = _fold_by_attention(
+                final_prepared.messages,
+                query,
+                protected_tail=self._config.protected_messages,
+                target_tokens=target,
+            )
+            if attention_folded:
+                final_prepared = _Prepared(
+                    messages=folded,
+                    placeholders=prepared.placeholders,
+                    tokens=estimate_messages_tokens(folded),
+                )
+                summary_reason += " + L4 注意力折叠"
+
         return self._commit(
             request,
-            _Prepared(
-                messages=rebuilt,
-                placeholders=prepared.placeholders,
-                tokens=estimate_messages_tokens(rebuilt),
-            ),
+            final_prepared,
             original=original,
             summarized=outcome.covered - preserve,
+            attention_folded=attention_folded,
             cached=outcome.cached,
-            reason="占位压缩 + 历史摘要" if not outcome.error else "复用旧摘要（续写失败）",
+            reason=summary_reason,
             error=outcome.error,
             started=started,
         )
@@ -512,9 +640,10 @@ class ContextGovernor:
         reason: str,
         started: float,
         error: str = "",
+        attention_folded: int = 0,
     ) -> GovernanceResult:
         # 没有任何改动（例如占位与摘要都没生效）时如实报告「未治理」，并跳过写回
-        if prepared.placeholders <= 0 and summarized <= 0:
+        if prepared.placeholders <= 0 and summarized <= 0 and attention_folded <= 0:
             return self._record(
                 GovernanceResult(
                     reason=reason,
@@ -534,6 +663,7 @@ class ContextGovernor:
                 final_tokens=prepared.tokens,
                 placeholders=prepared.placeholders,
                 summarized=summarized,
+                attention_folded=attention_folded,
                 cached=cached,
                 error=error,
             ),
@@ -549,6 +679,7 @@ class ContextGovernor:
             "final_tokens": result.final_tokens,
             "placeholders": result.placeholders,
             "summarized": result.summarized,
+            "attention_folded": result.attention_folded,
             "at": time.time(),
         }
         return result

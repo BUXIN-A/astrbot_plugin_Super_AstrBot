@@ -38,3 +38,5 @@ data/
 /_*.py
 /_commit_msg.txt
 /_*.txt
+
+.mimosa/

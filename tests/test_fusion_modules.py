@@ -50,18 +50,18 @@ from super_astrbot.storage import Database
 from .test_app_integration import FakeContext, FakeStar
 from .test_web_api_contract import _data, _use_request, web_api
 
-UMO = "aiocqhttp:GroupMessage:1081062427"
+UMO = "aiocqhttp:GroupMessage:20001"
 
 
 def _event(
-    text: str, *, sender_id: str = "3186805099", sender_name: str = "阿柯", umo: str = UMO
+    text: str, *, sender_id: str = "10001", sender_name: str = "测试者", umo: str = UMO
 ) -> EventView:
     return EventView(
         umo=umo,
         platform="aiocqhttp",
-        session_id="1081062427",
+        session_id="20001",
         is_group=True,
-        group_id="1081062427",
+        group_id="20001",
         sender_id=sender_id,
         sender_name=sender_name,
         text=text,
@@ -194,8 +194,9 @@ def test_empathy_identify_understand_and_guidance() -> None:
     plan = cogemp.plan("论文答辩没过，好焦虑，怕来不及")
     assert plan is not None and plan.applied
     assert "学业" in plan.causes
-    assert "共情指引" in plan.guidance
-    assert "强度" in plan.guidance
+    assert "本轮语气" in plan.guidance
+    assert "学业" in plan.guidance
+    assert "禁止出现" in plan.guidance
 
     # 强度门槛以下不注入，但保留计划（便于留痕）
     weak = cogemp.plan("还行吧", min_intensity=0.9)
@@ -208,7 +209,7 @@ def test_empathy_identify_understand_and_guidance() -> None:
     # 温度分档
     low = cogemp.build_guidance(hit, ["学业"], temperature=0.1)
     high = cogemp.build_guidance(hit, ["学业"], temperature=0.9)
-    assert "克制陪伴" in low and "深度陪伴" in high
+    assert "轻带过" in low and "少说多接" in high
 
 
 def test_experience_classification_and_delta_guards() -> None:
@@ -309,13 +310,55 @@ def test_forge_touch_advances_energy_and_relationship(db: Database) -> None:
         now[0] += 3 * 86400.0
         await service.touch(_event("在吗"))
         second = (await service.snapshot())["profile"]["dynamic_state"]
-        intimacy = second["relationship_map"]["3186805099"]["intimacy"]
+        intimacy = second["relationship_map"]["10001"]["intimacy"]
         return first["energy_level"], second["energy_level"], intimacy
 
     first_energy, second_energy, intimacy = run_async(_scenario())
     assert first_energy == 62  # 60 + 2
     assert 0 <= second_energy <= 100
     assert intimacy == pytest.approx(2.4, abs=1e-6)
+
+
+def test_forge_apply_emotion_updates_mood_and_drifts_back(db: Database) -> None:
+    async def _scenario() -> tuple[str, str, str]:
+        now = [1_000_000.0]
+        service = ForgeService(db=db, clock=lambda: now[0])
+        await service.touch(_event("早上好"))  # 先有互动，建立状态时间戳
+        await service.apply_emotion("愤怒", 0.3)  # 低强度：不感染
+        before = (await service.snapshot())["profile"]["dynamic_state"]["current_mood"]
+        await service.apply_emotion("愤怒", 0.8)  # 高强度：感染
+        hot = (await service.snapshot())["profile"]["dynamic_state"]["current_mood"]
+        now[0] += 5 * 3600.0  # 安静 5 小时后互动：心情回归基线
+        await service.touch(_event("在吗"))
+        calm = (await service.snapshot())["profile"]["dynamic_state"]["current_mood"]
+        return before, hot, calm
+
+    before, hot, calm = run_async(_scenario())
+    assert before == "平静"
+    assert hot == "愤怒"
+    assert calm == "平静"
+
+
+def test_members_distill_all_respects_interaction_floor(db: Database) -> None:
+    async def _scenario() -> dict[str, int]:
+        service = MembersService(config=MembersConfig(), db=db)
+
+        async def fake_roster(*, limit: int | None = None) -> dict[str, Any]:
+            return {
+                "members": [
+                    {"sender_id": "10001", "events": 30},
+                    {"sender_id": "10002", "events": 2},
+                    {"sender_id": "", "events": 99},
+                ],
+                "stability": {},
+                "totals": {"members": 3},
+            }
+
+        service.roster = fake_roster  # type: ignore[method-assign]
+        return await service.distill_all()
+
+    stats = run_async(_scenario())
+    assert stats == {"ok": 1, "skipped": 1, "failed": 0}
 
 
 def test_forge_introspection_is_off_by_default(db: Database) -> None:
@@ -354,13 +397,13 @@ def test_worldbook_match_scope_and_budget(db: Database) -> None:
         injector = _CollectInjector()
         service = WorldbookService(db=db, injector=injector, max_injected_chars=60)
         await service.add(
-            {"triggers": "实验室", "content": "某校 AI 实验室，阿柯所在", "priority": 9}
+            {"triggers": "实验室", "content": "某校 AI 实验室，测试者所在", "priority": 9}
         )
         await service.add({"triggers": ["猫舍"], "content": "小满家三只布偶猫", "priority": 3})
         await service.add(
             {
                 "triggers": ["私密"],
-                "content": "只有阿柯能看到",
+                "content": "只有测试者能看到",
                 "scope_type": "user",
                 "scope_id": "u-x",
             }
@@ -385,9 +428,9 @@ def test_worldbook_scope_user_matches_owner(db: Database) -> None:
         await service.add(
             {
                 "triggers": ["私密"],
-                "content": "只有阿柯能看到",
+                "content": "只有测试者能看到",
                 "scope_type": "user",
-                "scope_id": "3186805099",
+                "scope_id": "10001",
             }
         )
         return await service.match(_event("说个私密的事"))
@@ -401,51 +444,51 @@ def test_members_strategy_roster_and_injection(db: Database) -> None:
         await db.execute(
             "INSERT INTO identity_seen(umo, platform, sender_id, sender_name, scope_type, scope_id,"
             " user_key, first_seen, last_seen, events) VALUES (?,?,?,?,?,?,?,?,?,?)",
-            (UMO, "aiocqhttp", "3186805099", "阿柯", "user", "3186805099", "k", now, now, 5),
+            (UMO, "aiocqhttp", "10001", "测试者", "user", "10001", "k", now, now, 5),
         )
         await db.execute(
             "INSERT INTO memories(scope_type, scope_id, kind, content, importance, confidence, source,"
             " tags, created_at, updated_at, last_access_at, access_count, status, sender_id, sender_name, origin_umo)"
-            " VALUES ('user','3186805099','fact','阿柯在准备考研',0.8,0.9,'capture','[]',?,?,0,0,'active','3186805099','阿柯',?)",
+            " VALUES ('user','10001','fact','测试者在准备考研',0.8,0.9,'capture','[]',?,?,0,0,'active','10001','测试者',?)",
             (now, now, UMO),
         )
         await db.execute(
             "INSERT INTO affinity_state(scope_type, scope_id, target_id, score, mood, interactions,"
             " last_interaction, updated_at) VALUES ('session',?,?,?,?,?,?,?)",
-            (UMO, "3186805099", 0.82, "愉快", 12, now, now),
+            (UMO, "10001", 0.82, "愉快", 12, now, now),
         )
         service = MembersService(config=MembersConfig(), db=db, clock=lambda: now)
         await service.save_strategy(
-            "3186805099",
+            "10001",
             {
-                "stable_name": "阿柯",
+                "stable_name": "测试者",
                 "relation": "挚友/互怼",
                 "tone": "毒舌互怼",
-                "address_as": "阿柯",
+                "address_as": "测试者",
                 "topics": ["游戏", "考研"],
                 "taboo": ["煽情"],
             },
         )
         roster = await service.roster()
-        strategy = await service.strategy("3186805099")
+        strategy = await service.strategy("10001")
         block = await service.inject_block(_event("今天好累"))
         return roster, strategy, block
 
     roster, strategy, block = run_async(_scenario())
     assert roster["members"], "应聚合出一位群友"
     member = roster["members"][0]
-    assert member["stable_name"] == "阿柯"
+    assert member["stable_name"] == "测试者"
     assert member["stability"] == "stable"
     assert member["affinity"] == pytest.approx(0.82)
     assert member["memory_count"] == 1
-    assert "阿柯" in (member["memory_summary"] or "")
+    assert "测试者" in (member["memory_summary"] or "")
     assert roster["stability"]["verdict"] == "stable"
     assert strategy is not None and strategy["topics"] == ["游戏", "考研"]
-    assert "【群友档案】" in block and "称呼「阿柯」" in block and "底层人格不变" in block
+    assert "【群友档案】" in block and "称呼「测试者」" in block and "底层人格不变" in block
 
     async def _delete() -> dict[str, Any]:
         service = MembersService(config=MembersConfig(), db=db)
-        return await service.delete_strategy("3186805099")
+        return await service.delete_strategy("10001")
 
     assert run_async(_delete())["deleted"] == 1
 
@@ -469,7 +512,7 @@ def test_members_distill_prefers_offline_artifact(db: Database, tmp_path: Path) 
 def test_tkg_ingest_snapshot_provenance_and_expand(db: Database) -> None:
     class _Extractor:
         def extract(self, content: str) -> list[str]:
-            return [token for token in ("阿柯", "考研", "论文", "猫") if token in content]
+            return [token for token in ("测试者", "考研", "论文", "猫") if token in content]
 
     async def _scenario() -> tuple[
         dict[str, Any], dict[str, Any], dict[str, Any], list[dict[str, Any]], dict[str, Any]
@@ -477,43 +520,68 @@ def test_tkg_ingest_snapshot_provenance_and_expand(db: Database) -> None:
         service = TemporalGraphService(db=db, extractor=_Extractor(), clock=lambda: 1_000_000.0)
         await service.ingest_memory(
             memory_id=1,
-            content="阿柯在准备考研",
+            content="测试者在准备考研",
             scope_type="user",
-            scope_id="3186805099",
-            sender_id="3186805099",
+            scope_id="10001",
+            sender_id="10001",
             created_at=1_000_000.0,
         )
         await service.ingest_memory(
             memory_id=2,
-            content="阿柯的论文和考研冲突",
+            content="测试者的论文和考研冲突",
             scope_type="user",
-            scope_id="3186805099",
-            sender_id="3186805099",
+            scope_id="10001",
+            sender_id="10001",
             created_at=1_000_100.0,
         )
         # 重复入库不应重复计数（重建幂等）
         await service.ingest_memory(
             memory_id=1,
-            content="阿柯在准备考研",
+            content="测试者在准备考研",
             scope_type="user",
-            scope_id="3186805099",
-            sender_id="3186805099",
+            scope_id="10001",
+            sender_id="10001",
             created_at=1_000_000.0,
         )
         snapshot = await service.snapshot()
         provenance = await service.provenance(memory_ids=[1])
         expand = await service.expand(memory_ids=[1])
+        # 会话作用域下图扩展同样并入说话人 user 域（与主召回 retrieval_scopes 同口径）
+        from super_astrbot.spec.scopes import MemoryScope
+
+        session = MemoryScope.for_session("aiocqhttp:group:1")
+        user = MemoryScope.for_user("10001")
+        expand_without_user = await service.expand(memory_ids=[1], scope=session)
+        expand_with_user = await service.expand(memory_ids=[1], scope=session, user_scope=user)
         timeline = await service.timeline(limit=5)
         stats = await service.stats()
-        return snapshot, provenance, expand, timeline, stats
+        return (
+            snapshot,
+            provenance,
+            expand,
+            expand_without_user,
+            expand_with_user,
+            timeline,
+            stats,
+        )
 
-    snapshot, provenance, expand, timeline, stats = run_async(_scenario())
+    (
+        snapshot,
+        provenance,
+        expand,
+        expand_without_user,
+        expand_with_user,
+        timeline,
+        stats,
+    ) = run_async(_scenario())
     assert len(snapshot["nodes"]) == 3
     assert snapshot["edges"], "共现边应被建立"
     assert stats["nodes"] == 3 and stats["senders"] == 1
     assert provenance[1]["entities"], "证据链应包含实体"
     assert provenance[1]["chains"][0]["evidence"].startswith("memory:1")
     assert 2 in expand["extra_ids"], "图上邻居应扩展出另一条记忆"
+    assert expand_without_user["extra_ids"] == [], "仅会话作用域时不应混入 user 域证据"
+    assert 2 in expand_with_user["extra_ids"], "传入 user_scope 后应扩展出 user 域记忆"
     assert timeline and timeline[0]["valid_from"] == 1_000_100.0
 
 
@@ -688,7 +756,7 @@ def test_llm_request_injects_worldbook_empathy_and_persona(tmp_path: Path) -> No
         await app.start()
         try:
             await app.worldbook_service.add(
-                {"triggers": ["实验室"], "content": "某校 AI 实验室，阿柯所在", "priority": 9}
+                {"triggers": ["实验室"], "content": "某校 AI 实验室，测试者所在", "priority": 9}
             )
             request = SimpleNamespace(
                 prompt="今天在实验室待到很晚，论文答辩没过，好难过",
@@ -709,7 +777,7 @@ def test_llm_request_injects_worldbook_empathy_and_persona(tmp_path: Path) -> No
 
     blob, _ = run_async(_scenario())
     assert "【世界书】" in blob, blob
-    assert "【共情指引】" in blob, blob
+    assert "【本轮语气】" in blob, blob
     assert "【人格内核 · 三层建模】" in blob, blob
 
 

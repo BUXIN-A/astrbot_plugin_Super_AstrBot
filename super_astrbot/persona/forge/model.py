@@ -7,7 +7,7 @@
    宽松读取、严格输出，避免旧数据导致反序列化失败）；
 2. 保留 ``to_dict`` / ``from_dict`` / ``to_profile_text`` 三个契约方法，
    面板读写与提示词注入都走它们；
-3. 增加 ``default_profile()``：单人格的出厂画像（id10「谷雨」），
+3. 增加 ``default_profile()``：单人格的出厂画像（默认人格），
    避免「人格为空 → 注入空块」的降级路径。
 
 数值约定：大五人格 0~1；能量 0~100（与 PersonaForge 原模型一致），
@@ -397,7 +397,7 @@ def _clean_list(value: Any) -> list[str]:
 
 
 def default_profile() -> PersonalityProfile:
-    """单人格出厂画像（id10「谷雨」）。
+    """单人格出厂画像（默认人格）。
 
     取值刻意保守：不写「毒舌」「自来熟」这类强设定，只给中性可调的三层骨架，
     由群友策略（members）承担表层差异，避免与用户的既有系统提示词冲突。

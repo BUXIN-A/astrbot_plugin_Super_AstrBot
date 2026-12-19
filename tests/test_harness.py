@@ -39,9 +39,14 @@ def test_diagnostics_shape() -> None:
     assert set(info) >= {"version", "symbols_ok", "error", "available", "missing"}
     assert isinstance(info["available"], list)
     assert isinstance(info["missing"], list)
-    # 无 AstrBot 环境下应报告符号不可用，而不是抛异常
-    assert info["symbols_ok"] is False
-    assert "TextPart" in info["missing"]
+    # 环境无关：无 AstrBot 时报告符号不可用（TextPart 在 missing 里）；
+    # 有 AstrBot（uv / 线上）时符号可用且 available 非空——两种都是正确行为。
+    assert isinstance(info["symbols_ok"], bool)
+    if info["symbols_ok"]:
+        assert info["available"], "符号可用时 available 不应为空"
+        assert "TextPart" in info["available"]
+    else:
+        assert "TextPart" in info["missing"]
 
 
 def test_to_event_view_maps_all_fields() -> None:
@@ -142,23 +147,23 @@ class _MessageObjEvent:
 
 def test_to_event_view_reads_sender_from_message_obj() -> None:
     """回归：只认 ``get_sender_*`` 会让大量事件取不到发送者，记忆退化成「用户(未知用户)」。"""
-    event = _MessageObjEvent(sender=SimpleNamespace(user_id=2606684478, nickname="眩晕～～"))
+    event = _MessageObjEvent(sender=SimpleNamespace(user_id=10002, nickname="昵称甲"))
 
     view = to_event_view(event)
 
-    assert view.sender_id == "2606684478", "应回退到 message_obj.sender.user_id"
-    assert view.sender_name == "眩晕～～", "应回退到 message_obj.sender.nickname"
-    assert view.display_user == "眩晕～～"
+    assert view.sender_id == "10002", "应回退到 message_obj.sender.user_id"
+    assert view.sender_name == "昵称甲", "应回退到 message_obj.sender.nickname"
+    assert view.display_user == "昵称甲"
 
 
 def test_to_event_view_reads_sender_from_raw_message() -> None:
     """onebot 把群名片放在原始事件的 dict 里：那里也得能取到。"""
-    raw_message = {"sender": {"user_id": "3507043758", "card": "群名片名"}}
+    raw_message = {"sender": {"user_id": "10003", "card": "群名片名"}}
     event = _MessageObjEvent(sender=SimpleNamespace(), raw_message=raw_message)
 
     view = to_event_view(event)
 
-    assert view.sender_id == "3507043758"
+    assert view.sender_id == "10003"
     assert view.sender_name == "群名片名", "昵称缺失时应回退到群名片"
 
 
@@ -185,12 +190,12 @@ def test_to_event_view_joins_split_sender_name() -> None:
 
 def test_to_event_view_reads_sender_dict_from_message_obj() -> None:
     """``message_obj.sender`` 本身是 dict 时也要能读（部分适配器就是 dict）。"""
-    event = _MessageObjEvent(sender={"user_id": "u-3", "nickname": "谷雨"})
+    event = _MessageObjEvent(sender={"user_id": "u-3", "nickname": "测试者"})
 
     view = to_event_view(event)
 
     assert view.sender_id == "u-3"
-    assert view.sender_name == "谷雨"
+    assert view.sender_name == "测试者"
 
 
 def test_to_event_view_uses_injected_clock_when_timestamp_missing() -> None:

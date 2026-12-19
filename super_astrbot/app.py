@@ -12,11 +12,13 @@ from __future__ import annotations
 
 import asyncio
 import json
+import random
 import time
 from pathlib import Path
 from typing import Any, Mapping
 
 from . import __version__
+from .agents.metis import MetaAgent
 from .backup import (
     EXCLUDED_TABLES as BACKUP_EXCLUDED_TABLES,
 )
@@ -28,6 +30,7 @@ from .backup import (
 )
 from .context import ContextConfig, ContextGovernor
 from .empathy import EmpathyConfig, EmpathyService
+from .expression import SplitConfig
 from .fusion import FusionStatusService
 from .graph import GraphConfig, GraphService
 from .graph.extractor import deterministic_extract
@@ -35,19 +38,26 @@ from .group import GroupChatService, GroupConfig
 from .harness import (
     GROUP_FILTER_AVAILABLE,
     MEMORY_TOOL_NAMES,
+    PASSIVE_CAPTURE_AVAILABLE,
     Harness,
     apply_group_decision,
+    apply_reply_decision,
+    apply_split,
+    capture_sink_ready,
     clear_options,
     compat,
     create_harness,
     inject_string_options,
     register_memory_tools,
+    release_capture_sink,
     release_group_gate,
+    set_capture_sink,
     set_group_gate,
     to_event_view,
     to_group_signals,
     unregister_tools,
 )
+from .harness.astrbot_split import human_first_delay
 from .harness.protocols import EventView
 from .journal import (
     DEFAULT_ENTRY_TYPE,
@@ -57,8 +67,9 @@ from .journal import (
 )
 from .learning import ConsolidationConfig, ConsolidationService, ReflectionConfig, ReflectionService
 from .loop import ConcurrencyGate, LLMBudget, Scheduler, TaskScope
+from .loop.flow import FlowTracker
 from .maibot import MaiBotConfig, MaiBotService
-from .members import MembersConfig, MembersService
+from .members import MembersConfig, MembersService, MemberStyleService
 from .memory import (
     DEFAULT_IDENTITY_STRATEGY,
     SOURCE_WEEKLY,
@@ -124,10 +135,12 @@ from .proactive import (
     ProactiveConfig,
     ProactiveService,
 )
+from .reply_gate import ReplyGate, ReplyGateConfig
 from .review import AutoReviewService, ReviewConfig
 from .spec.capabilities import explain_disabled, resolve_capabilities
 from .spec.errors import StorageError, safe_detail
 from .spec.scopes import MemoryScope, ScopeType, retrieval_scopes
+from .spec.variables import VariableTable
 from .storage import (
     CURRENT_VERSION,
     AffinityRepository,
@@ -136,6 +149,8 @@ from .storage import (
     IdentityRepository,
     JargonRepository,
     JournalRepository,
+    MemberStyleProfileRepository,
+    MemberUtteranceRepository,
     MemoryRepository,
     MetricSeriesRepository,
     ReflectionRepository,
@@ -144,10 +159,41 @@ from .storage import (
     StyleRepository,
     VectorRepository,
 )
-from .support import PromptOverlay, PromptOverrides, PromptStore, missing_placeholders, truncate
+from .storage.migrations import self_repair
+from .storage.write_queue import WriteRetryQueue
+from .support import (
+    PromptOverlay,
+    PromptOverrides,
+    PromptStore,
+    missing_placeholders,
+    sanitize_reply_text,
+    truncate,
+)
+from .trace import TraceSink, bind_trace, current_trace, reset_trace, trace_ref_for
 
 _DB_FILENAME = "super_astrbot.db"
-_SKIP_CAPTURE_PREFIXES = ("/", "!", "#", ".")
+_SKIP_CAPTURE_PREFIXES = ("/", "!", "#", ".", "＃", "﹟", "／")
+"""命令类消息不进缓冲的前缀（含全角变体：群内游戏/工具指令常用「＃一键存款」这类写法）。"""
+
+_FOLLOWUP_LINES = ("啊不对", "算了当我没说", "……你当我没讲", "算了", "当没看见")
+"""主回复发出后偶尔补的一句短语（固定池，不调用模型）。"""
+
+_CAPTURE_DEDUP_TTL = 600.0
+"""同一条缓冲文本的去重窗口（秒）：覆盖「全量监听 + 对话钩子」双路径重叠期。"""
+
+_HISTORY_GAP_NOTE_SECONDS = 4 * 3600.0
+"""距上次消息超过该时长即注入「时间断层」提示：治『你刚才不还聊了会儿 punk』式旧事当新事。"""
+
+_CAPTURE_DEDUP_MAX = 4096
+"""去重表的容量上限：超出即淘汰最旧条目，避免长跑后字典无限膨胀。"""
+
+_SETTINGS_ONLY_SECTIONS = frozenset({"runtime"})
+"""无独立开关、但要在功能页以「设置组」形式展示的配置分节。
+
+这些分节在 ``CAPABILITIES`` 里没有对应的能力键（如 ``runtime`` 的超时/并发/预算参数），
+``feature_setting_specs`` 把它们的字段归到 ``<分节>.settings``，
+``feature_catalog`` 据此合成不带开关的目录项。``prompts`` 等纯模板分节刻意不进功能页。
+"""
 """命令类消息不进入记忆缓冲，避免把指令当成语料。"""
 
 
@@ -243,6 +289,7 @@ _PROACTIVE_JOB_TIMEOUT = 300.0
 """主动交互任务超时（秒）：逐个会话生成 + 发送，给足余量但不无限占用。"""
 _JOB_JARGON_SCAN = "persona-jargon-scan"
 _JARGON_JOB_TIMEOUT = 300.0
+_JOB_MEMBERS_DISTILL = "members-distill"
 """黑话扫描任务超时（秒）：一次批量推断 + 若干次写入。"""
 
 _JOB_REVIEW_AUTO = "review-auto"
@@ -325,6 +372,8 @@ class SuperAstrBotApp:
         self._affinity_repo: AffinityRepository | None = None
         self._graph_repo: GraphRepository | None = None
         self._metrics_repo: MetricSeriesRepository | None = None
+        self._member_utterances: MemberUtteranceRepository | None = None
+        self._member_styles: MemberStyleProfileRepository | None = None
 
         self._memory_service: MemoryService | None = None
         self._journal_service: JournalService | None = None
@@ -332,6 +381,7 @@ class SuperAstrBotApp:
         self._consolidation_service: ConsolidationService | None = None
         self._context_governor: ContextGovernor | None = None
         self._group_service: GroupChatService | None = None
+        self._reply_gate: ReplyGate | None = None
         self._proactive_service: ProactiveService | None = None
         self._persona_service: PersonaService | None = None
         self._graph_service: GraphService | None = None
@@ -339,11 +389,15 @@ class SuperAstrBotApp:
         self._maibot_service: MaiBotService | None = None
         self._monitor_service: MonitorService | None = None
         self._members_service: MembersService | None = None
+        self._member_style_service: MemberStyleService | None = None
         self._forge_service: ForgeService | None = None
         self._evolution_service: TraitEvolutionService | None = None
         self._empathy_service: EmpathyService | None = None
         self._worldbook_service: WorldbookService | None = None
         self._tkg_service: TemporalGraphService | None = None
+        self._metis_agent: Any | None = None
+        self._flow_tracker: Any | None = None
+        self._variable_table: Any | None = None
         self._decay_service: DecayService | None = None
         self._tiers_service: TierService | None = None
         self._queue_service: CallbackQueueService | None = None
@@ -353,6 +407,9 @@ class SuperAstrBotApp:
 
         self._style_pairs: dict[str, tuple[str, float]] = {}
         """会话最近一条用户消息（umo → 文本/时间），用于与 Bot 回复配对成风格样本。"""
+
+        self._recent_captures: dict[str, float] = {}
+        """最近捕获过的缓冲行（scope|文本 → 时间），用于「全量监听 + 对话钩子」双路径去重。"""
 
         self._injection_methods: set[str] = set()
         """已经用 info 记录过的注入方式：同一方式只报一次，之后降为 debug。"""
@@ -369,6 +426,13 @@ class SuperAstrBotApp:
         self._prompt_handles: list[PromptOverrides] = []
         """各域配置里共享的覆盖解析器；热更新时就地换源，保证消费方立刻生效。"""
         self._data_dir: Path | None = None
+        self._trace_sink: TraceSink | None = None
+        """运行追踪导出（默认关闭；开启后写 plugin_data/trace 下的 JSONL）。"""
+        self._trace_log_level: str = "off"
+        """日志镜像级别（debug/info/off），见 trace.log_level；仅追踪开启时有意义。"""
+
+        self._config_migration: dict[str, Any] = {}
+        """最近一次配置迁移的结果（spec/config_migration.py），供状态页展示。"""
 
     # ------------------------------------------------------------------ #
     # 属性
@@ -546,6 +610,10 @@ class SuperAstrBotApp:
             return
         self._started = True
 
+        # 配置迁移必须排在 _build_configs 之前：迁移改的是同一个 config 对象，
+        # 放在前面才能让本次启动就用上新默认值（详见 spec/config_migration.py）。
+        await self._migrate_config()
+
         self._prepare_prompts()
         self._build_configs()
         if not self._enabled("basic.enabled"):
@@ -554,6 +622,8 @@ class SuperAstrBotApp:
 
         if not await self._setup_storage():
             return
+
+        self._setup_trace()
 
         if not await self._setup_harness():
             return
@@ -574,6 +644,14 @@ class SuperAstrBotApp:
         # 摘掉门控闭包：卸载后不得再被框架的唤醒判定回调到本实例
         release_group_gate(self._group_gate)
         self._group_gate = None
+        release_capture_sink(self.capture_message)
+
+        if self._trace_sink is not None:
+            try:
+                await self._trace_sink.stop()
+            except Exception as exc:  # noqa: BLE001 - 追踪失败不影响卸载
+                self._warn("关闭运行追踪失败：%s", safe_detail(exc))
+            self._trace_sink = None
 
         if self._scheduler is not None:
             try:
@@ -610,11 +688,15 @@ class SuperAstrBotApp:
         # 融合域：画像 / 事件 / 队列都是即写即落盘，这里只摘引用，避免卸载后仍被钩子触达
         for name in (
             "_members_service",
+            "_member_style_service",
             "_forge_service",
             "_evolution_service",
             "_empathy_service",
             "_worldbook_service",
             "_tkg_service",
+            "_metis_agent",
+            "_flow_tracker",
+            "_variable_table",
             "_decay_service",
             "_tiers_service",
             "_queue_service",
@@ -645,6 +727,7 @@ class SuperAstrBotApp:
         self._consolidation_config = ConsolidationConfig.from_mapping(self._config)
         self._context_config = ContextConfig.from_mapping(self._config)
         self._group_config = GroupConfig.from_mapping(self._config)
+        self._reply_gate_config = ReplyGateConfig.from_mapping(self._config)
         self._proactive_config = ProactiveConfig.from_mapping(self._config)
         self._persona_config = PersonaConfig.from_mapping(self._config)
         self._graph_config = GraphConfig.from_mapping(self._config)
@@ -702,8 +785,10 @@ class SuperAstrBotApp:
             "latrace_max_nodes": as_int(
                 get_path(self._config, "latrace.max_nodes", 4000), 4000, low=200, high=50000
             ),
+            # 默认值与 _conf_schema.json / TemporalGraphService 对齐（VCP 方案 §1.3 定为 6）；
+            # 此前这里写 3，一旦 schema 未注入就会静默退回旧值。
             "latrace_recall_extra": as_int(
-                get_path(self._config, "latrace.recall_extra", 3), 3, low=0, high=10
+                get_path(self._config, "latrace.recall_extra", 6), 6, low=0, high=10
             ),
             "latrace_evidence_limit": as_int(
                 get_path(self._config, "latrace.evidence_limit", 3), 3, low=1, high=10
@@ -847,6 +932,57 @@ class SuperAstrBotApp:
         for handle in handles:
             handle.bind(overlay)
 
+    async def _migrate_config(self) -> None:
+        """执行一次性的配置默认值迁移，并把结果记入 KV 与状态。
+
+        读 KV 需要宿主能力，而此刻 harness 尚未装配，因此与 ``_resolve_data_dir``
+        一样临时构造一个 AstrBotHost（只用到 KV，不触碰数据目录）。
+        """
+        try:
+            from .harness.astrbot_host import AstrBotHost as _Host
+            from .spec.config_migration import (
+                KV_MIGRATION_VERSION,
+                LATEST_VERSION,
+                migrate,
+            )
+
+            host = _Host(self._star, self._context, self._config)
+            raw = await host.kv_get(KV_MIGRATION_VERSION, 0)
+            try:
+                stored = int(raw or 0)
+            except (TypeError, ValueError):
+                stored = 0
+
+            if stored >= LATEST_VERSION:
+                self._config_migration = {
+                    "stored": stored,
+                    "target": LATEST_VERSION,
+                    "applied": [],
+                    "skipped": [],
+                    "persisted": True,
+                }
+                return
+
+            outcome = migrate(self._config, stored)
+            persisted = True
+            if outcome.changed:
+                # 复用既有的落盘入口（异步版优先，同步版回退到线程）。
+                persisted = await self._persist_config()
+                for item in outcome.applied:
+                    self._info(
+                        "配置迁移：%s 由 %s 改为 %s（%s）",
+                        item["path"],
+                        item["from"],
+                        item["to"],
+                        item["reason"],
+                    )
+            # 落盘失败就不推进版本：下次启动重试，绝不假装迁移成功。
+            if persisted:
+                await host.kv_put(KV_MIGRATION_VERSION, outcome.target)
+            self._config_migration = {**outcome.to_dict(), "persisted": persisted}
+        except Exception as exc:  # noqa: BLE001  迁移失败不影响插件启动
+            self._debug("配置迁移失败：%s", safe_detail(exc))
+
     def _resolve_data_dir(self) -> Path | None:
         """解析插件数据目录；失败返回 ``None``（调用方决定降级策略）。"""
         try:
@@ -918,7 +1054,15 @@ class SuperAstrBotApp:
         if self._context_config is not None:
             self._context_config.enabled = self._enabled("context.enabled")
         if self._group_config is not None:
-            self._group_config.enabled = self._enabled("group.enabled")
+            fresh = GroupConfig.from_mapping(self._config)
+            fresh.enabled = self._enabled("group.enabled")
+            self._group_config.__dict__.update(fresh.__dict__)
+        if self._reply_gate_config is not None:
+            # ReplyGate 实例持有的是装配时的那个配置对象：这里把最新配置整体
+            # 拷贝过去（含功能页改的 silence_rate 等），开关与设置改动即可热生效。
+            fresh = ReplyGateConfig.from_mapping(self._config)
+            fresh.enabled = self._enabled("reply_gate.enabled")
+            self._reply_gate_config.__dict__.update(fresh.__dict__)
         if self._proactive_config is not None:
             self._proactive_config.enabled = self._enabled("proactive.enabled")
         if self._persona_config is not None:
@@ -931,7 +1075,21 @@ class SuperAstrBotApp:
             self._review_config.enabled = self._enabled("review.auto")
         if self._maibot_config is not None:
             self._maibot_config.enabled = self._enabled("maibot.enabled")
+        if self._members_config is not None:
+            # 群友域配置由 MembersService / MemberStyleService 持有同一实例：
+            # 原地整体刷新（含 A 目标的原话采集与语感参数），功能页保存即热生效。
+            fresh = MembersConfig.from_mapping(self._config)
+            fresh.enabled = self._enabled("members.enabled")
+            self._members_config.__dict__.update(fresh.__dict__)
         self._sync_group_gate()
+
+    def _sync_capture_sink(self) -> None:
+        """把全量采集回调注入 harness 的被动 filter。
+
+        采集不注册 handler，只挂在 filter 上：既不参与唤醒判定，也不受其它插件
+        priority 抢跑与 stop_event 的影响（见 harness/astrbot_capture.py）。
+        """
+        set_capture_sink(self.capture_message)
 
     def _sync_group_gate(self) -> None:
         """把「群聊语义是否生效」注入 harness 的 filter 门控。
@@ -941,11 +1099,15 @@ class SuperAstrBotApp:
         """
 
         def _gate() -> bool:
-            return (
+            group_active = (
                 self._enabled("group.enabled")
                 and self._group_service is not None
                 and self._group_service.can_activate()
             )
+            # reply_gate 也需让群消息 handler 参与唤醒判定，才能拦截被 @ 的回复；
+            # 非 @ 消息会在 on_group_message 里被重新静默，不会误回复。
+            reply_gate_active = self._reply_gate is not None and self._reply_gate.config.enabled
+            return bool(group_active or reply_gate_active)
 
         self._group_gate = _gate
         set_group_gate(_gate)
@@ -971,6 +1133,16 @@ class SuperAstrBotApp:
                     self._harness.embedding,
                     VectorRepository(self._db),
                     max_scan=(self._memory_config.vector_max_scan if self._memory_config else 5000),
+                    epa_boost=(
+                        self._memory_config.rivermemo_epa_boost
+                        if self._memory_config and self._enabled("rivermemo.enabled")
+                        else 0.0
+                    ),
+                    residual_boost=(
+                        self._memory_config.rivermemo_residual_boost
+                        if self._memory_config and self._enabled("rivermemo.enabled")
+                        else 0.0
+                    ),
                 )
             )
         else:
@@ -1019,6 +1191,7 @@ class SuperAstrBotApp:
         self._scheduler.set_enabled("callback-queue", self._enabled("basic.enabled"))
         self._sync_proactive_jobs()
         self._sync_persona_jobs()
+        self._sync_members_jobs()
         self._sync_review_jobs()
         self._sync_consolidation_jobs()
         self._sync_monitor_jobs()
@@ -1105,6 +1278,40 @@ class SuperAstrBotApp:
             )
         else:
             scheduler.set_enabled(_JOB_JARGON_SCAN, True)
+
+    def _sync_members_jobs(self) -> None:
+        """增删群友档案自动蒸馏任务（支持热切换）。"""
+        scheduler = self._scheduler
+        config = self._members_config
+        if scheduler is None or config is None or self._members_service is None:
+            return
+
+        interval = max(600.0, float(config.distill_interval_minutes) * 60.0)
+        job = scheduler.get(_JOB_MEMBERS_DISTILL)
+        if not self._enabled("members.enabled") or not config.distill_auto:
+            scheduler.remove(_JOB_MEMBERS_DISTILL)
+        elif job is None or job.interval != interval:
+            scheduler.every(
+                interval,
+                self._job_members_distill,
+                key=_JOB_MEMBERS_DISTILL,
+                timeout=_JARGON_JOB_TIMEOUT,
+            )
+        else:
+            scheduler.set_enabled(_JOB_MEMBERS_DISTILL, True)
+
+    async def _job_members_distill(self) -> None:
+        """定时为达到互动门槛的群友批量在线蒸馏档案（进程内，零外部依赖）。"""
+        service = self._members_service
+        if service is None:
+            return
+        try:
+            stats = await service.distill_all()
+        except Exception as exc:  # noqa: BLE001 - 定时任务失败不影响对话
+            self._warn("群友档案自动蒸馏异常：%s", safe_detail(exc))
+            return
+        if stats.get("ok"):
+            self._debug("群友档案自动蒸馏完成：%s", stats)
 
     def _sync_proactive_jobs(self) -> None:
         """增删主动交互的两条轨道（支持热切换）。
@@ -1344,14 +1551,32 @@ class SuperAstrBotApp:
         memory = self._memory_or_error()
         return await memory.export_all_memories()
 
-    async def panel_memory_update(self, memory_id: int, content: str) -> dict[str, Any]:
-        """面板编辑记忆正文：写入新内容并重建该条的关键词/向量索引。
+    async def panel_memory_update(
+        self, memory_id: int, payload: str | Mapping[str, Any]
+    ) -> dict[str, Any]:
+        """面板编辑记忆：正文 + 可选属性（状态 / 类型 / 重要度 / 置信度 / 标签）。
 
-        重建而不是「只改字」：编辑过的记忆若沿用旧索引，关键词路会因未分词而搜不到它，
-        向量路则会继续按旧语义被召回——两种都是静默的错配。
+        正文变化必须重建关键词与向量索引：编辑过的记忆若沿用旧索引，关键词路会因
+        未分词而搜不到它，向量路则会继续按旧语义被召回——两种都是静默的错配。
+        兼容旧调用（直接传正文字符串）。
         """
         memory = self._memory_or_error()
-        ok = await memory.update_content(int(memory_id), content)
+        if isinstance(payload, Mapping):
+            content = str(payload.get("content") or "")
+            tags = payload.get("tags")
+            if isinstance(tags, str):
+                tags = [part.strip() for part in tags.replace("，", ",").split(",") if part.strip()]
+            ok = await memory.update_content(
+                int(memory_id),
+                content,
+                status=payload.get("status"),
+                kind=payload.get("kind"),
+                importance=payload.get("importance"),
+                confidence=payload.get("confidence"),
+                tags=tags if isinstance(tags, list) else None,
+            )
+        else:
+            ok = await memory.update_content(int(memory_id), str(payload))
         return {"ok": ok, "message": "已保存" if ok else "记录不存在或内容为空"}
 
     async def panel_memory_delete(self, memory_id: int) -> dict[str, Any]:
@@ -1366,7 +1591,8 @@ class SuperAstrBotApp:
 
         memory = self._memory_or_error()
         imported, skipped = 0, 0
-        for item in items[:10_000]:
+        skipped_items: list[str] = []
+        for index, item in enumerate(items[:10_000], start=1):
             if not isinstance(item, dict):
                 skipped += 1
                 continue
@@ -1400,28 +1626,39 @@ class SuperAstrBotApp:
                 confidence = float(item.get("confidence") or 0.8)
             except (TypeError, ValueError):
                 confidence = 0.8
-            await memory.remember_text(
-                scope,
-                content,
-                kind=str(item.get("kind") or "fact"),
-                importance=max(0.0, min(1.0, importance)),
-                confidence=max(0.0, min(1.0, confidence)),
-                source=str(item.get("source") or "manual"),
-                tags=tags if isinstance(tags, list) else None,
-                status=status,
-                identity=MemoryIdentity(
-                    sender_id=str(item.get("sender_id") or ""),
-                    sender_name=str(item.get("sender_name") or ""),
-                    origin_umo=str(item.get("origin_umo") or ""),
-                ),
-                # 保留原始时间线：不回填的话，导入的历史记忆会全部显示成导入时刻
-                created_at=_optional_float(item.get("created_at")),
-                updated_at=_optional_float(item.get("updated_at")),
-                last_access_at=_optional_float(item.get("last_access_at")),
-                access_count=_optional_int(item.get("access_count")),
-            )
+            try:
+                await memory.remember_text(
+                    scope,
+                    content,
+                    kind=str(item.get("kind") or "fact"),
+                    importance=max(0.0, min(1.0, importance)),
+                    confidence=max(0.0, min(1.0, confidence)),
+                    source=str(item.get("source") or "manual"),
+                    tags=tags if isinstance(tags, list) else None,
+                    status=status,
+                    identity=MemoryIdentity(
+                        sender_id=str(item.get("sender_id") or ""),
+                        sender_name=str(item.get("sender_name") or ""),
+                        origin_umo=str(item.get("origin_umo") or ""),
+                    ),
+                    # 保留原始时间线：不回填的话，导入的历史记忆会全部显示成导入时刻
+                    created_at=_optional_float(item.get("created_at")),
+                    updated_at=_optional_float(item.get("updated_at")),
+                    last_access_at=_optional_float(item.get("last_access_at")),
+                    access_count=_optional_int(item.get("access_count")),
+                )
+            except Exception as exc:  # 单条坏数据不应中断整批导入
+                skipped += 1
+                if len(skipped_items) < 20:
+                    skipped_items.append(f"第 {index} 条：{safe_detail(exc)}")
+                continue
             imported += 1
-        return {"ok": True, "imported": imported, "skipped": skipped}
+        return {
+            "ok": True,
+            "imported": imported,
+            "skipped": skipped,
+            "skipped_items": skipped_items,
+        }
 
     # ------------------------------------------------------------------ #
     # 身份诊断与作用域迁移（跨会话识别用户的两件配套工具）
@@ -1522,9 +1759,21 @@ class SuperAstrBotApp:
                     )
                 except Exception as exc:  # 图谱迁移失败不影响记忆迁移结果
                     result["graph"] = {"error": safe_detail(exc)}
+            # 时序图与图谱必须同批迁移：只搬图谱不搬 TKG，会让图扩展召回在
+            # 新作用域里彻底空转（旧节点还挂在原作用域）。
+            if self._tkg_service is not None:
+                try:
+                    result["tkg"] = await self._tkg_service.migrate_scope(
+                        scope_type=from_scope,
+                        to_scope_type="global",
+                        to_scope_id="*",
+                        dry_run=False,
+                    )
+                except Exception as exc:  # 时序图迁移失败不影响记忆迁移结果
+                    result["tkg"] = {"error": safe_detail(exc)}
         elif to in {"user", "user_else_archive"}:
             result["note"] = (
-                "现实桥记录与图谱没有发送者字段，无法按用户归属，本次未改动它们；"
+                "现实桥记录、图谱与时序图没有发送者字段，无法按用户归属，本次未改动它们；"
                 "如需一并收敛，可先选「整体提升为全局」或单独归档。"
             )
 
@@ -1973,6 +2222,8 @@ class SuperAstrBotApp:
                 "backup": "",
             }
         self._info("整库恢复完成：%s", info)
+        # 快照保留在 backups/ 下（用户可能还要再恢复一次）；磁盘增长由
+        # _stash_database_from_backup 的「只保留最近 3 份」控制。
         return {
             "ok": True,
             "restored_from": info.get("restored_from", ""),
@@ -2115,17 +2366,36 @@ class SuperAstrBotApp:
                 target.write_bytes(archive.read(service.DB_ENTRY))
         except (OSError, zipfile.BadZipFile) as exc:
             return {"saved_to": "", "message": f"数据库快照保存失败：{safe_detail(exc)}"}
+        self._prune_restored_snapshots(target.parent)
         live = self._db.path.name if self._db is not None else "super_astrbot.db"
         return {
             "saved_to": str(target),
             "message": f"数据库快照已另存（未覆盖运行中的库）。整库恢复：停用插件 → 用它覆盖 {live} → 启用插件。",
         }
 
+    @staticmethod
+    def _prune_restored_snapshots(directory: Path, keep: int = 3) -> None:
+        """只保留最近几份 ``restored-*.db``：每次导入都会落一份，不清理会无限涨盘。"""
+        try:
+            files = sorted(
+                directory.glob("restored-*.db"),
+                key=lambda item: item.stat().st_mtime,
+                reverse=True,
+            )
+        except OSError:
+            return
+        for stale in files[max(1, keep) :]:
+            try:
+                stale.unlink()
+            except OSError:
+                continue
+
     async def panel_journal_import(self, items: list[dict[str, Any]]) -> dict[str, Any]:
         """导入记录：走同一写入路径（记录 + 记忆联动），保留标题、类型、时间与标签。"""
         service = self._journal_service_or_error()
         imported, skipped = 0, 0
-        for item in items[:10_000]:
+        skipped_items: list[str] = []
+        for index, item in enumerate(items[:10_000], start=1):
             if not isinstance(item, dict):
                 skipped += 1
                 continue
@@ -2147,26 +2417,37 @@ class SuperAstrBotApp:
                     tags = [
                         part.strip() for part in tags.replace("，", ",").split(",") if part.strip()
                     ]
-            result = await service.add(
-                scope,
-                content,
-                title=item.get("title"),
-                entry_type=self._journal_entry_type(item),
-                tags=tags if isinstance(tags, list) else None,
-                emotion=item.get("emotion"),
-                event_time=float(item["event_time"]) if item.get("event_time") else None,
-                created_at=_optional_float(item.get("created_at")),
-                identity=MemoryIdentity(
-                    sender_id=str(item.get("sender_id") or ""),
-                    sender_name=str(item.get("sender_name") or ""),
-                    origin_umo=str(item.get("origin_umo") or ""),
-                ),
-            )
+            try:
+                result = await service.add(
+                    scope,
+                    content,
+                    title=item.get("title"),
+                    entry_type=self._journal_entry_type(item),
+                    tags=tags if isinstance(tags, list) else None,
+                    emotion=item.get("emotion"),
+                    event_time=_optional_float(item.get("event_time")),
+                    created_at=_optional_float(item.get("created_at")),
+                    identity=MemoryIdentity(
+                        sender_id=str(item.get("sender_id") or ""),
+                        sender_name=str(item.get("sender_name") or ""),
+                        origin_umo=str(item.get("origin_umo") or ""),
+                    ),
+                )
+            except Exception as exc:  # 单条坏数据（如 event_time 非数字）不中断整批
+                skipped += 1
+                if len(skipped_items) < 20:
+                    skipped_items.append(f"第 {index} 条：{safe_detail(exc)}")
+                continue
             if result is None:
                 skipped += 1
             else:
                 imported += 1
-        return {"ok": True, "imported": imported, "skipped": skipped}
+        return {
+            "ok": True,
+            "imported": imported,
+            "skipped": skipped,
+            "skipped_items": skipped_items,
+        }
 
     # ------------------------------------------------------------------ #
     # 每周总结（周度洞察产出，独立于周记管理）
@@ -2299,6 +2580,33 @@ class SuperAstrBotApp:
                     "settings": settings_map.get(item.key, []),
                 }
             )
+        # 无开关分节（如 runtime）：以「设置组」目录项并入功能页，
+        # 前端按 ``switchless`` 渲染——没有开关与状态徽标，只有可折叠设置面板。
+        for section, title, section_desc in (
+            (
+                "runtime",
+                "运行时与性能",
+                "LLM 超时 / 并发 / 每日预算等运行参数；改动需重载插件后生效。",
+            ),
+        ):
+            catalog.append(
+                {
+                    "key": f"{section}.settings",
+                    "title": title,
+                    "domain": section,
+                    "description": section_desc,
+                    "enabled": True,
+                    "configured": True,
+                    "depends_on": [],
+                    "hot_reloadable": False,
+                    "runtime_dependent": False,
+                    "runtime_blocked": False,
+                    "blocked_by": [],
+                    "status": "ok",
+                    "switchless": True,
+                    "settings": settings_map.get(f"{section}.settings", []),
+                }
+            )
         return catalog
 
     def _schema_fields(self) -> dict[str, dict[str, Any]]:
@@ -2330,7 +2638,9 @@ class SuperAstrBotApp:
         归属规则：
         - 路径以 ``开关key + "_"`` 开头 → 归该开关（如 ``persona.style_*`` → ``persona.style``）；
         - 其余同分节的非开关项 → 归该分节的主能力（分节里第一个能力，通常是 ``*.enabled``）；
-        - 无能力分节（``prompts`` / ``runtime``）不进功能页，仍由插件配置页管理。
+        - 无能力分节默认不进功能页（如 ``prompts`` 仍由插件配置页管理），
+          但 ``_SETTINGS_ONLY_SECTIONS`` 中列出的分节（``runtime``）会以
+          「``<分节>.settings`` 设置组」的形式进入功能页，由前端按无开关组渲染。
 
         每次实时读取配置值，因此官方配置页改动后，下一次拉取即反映（双向同步的读取向）。
         """
@@ -2348,6 +2658,21 @@ class SuperAstrBotApp:
                 continue
             section = path.split(".", 1)[0]
             if section not in primary:
+                if section in _SETTINGS_ONLY_SECTIONS:
+                    # 无开关分节：归到「<分节>.settings」设置组（feature_catalog
+                    # 为其合成目录项，前端渲染为不带开关的设置面板）。
+                    result.setdefault(f"{section}.settings", []).append(
+                        {
+                            "key": path,
+                            "type": field.get("type", "string"),
+                            "default": field.get("default"),
+                            "description": field.get("description", ""),
+                            "hint": field.get("hint", ""),
+                            "options": field.get("options"),
+                            "labels": field.get("labels"),
+                            "value": get_path(self._config, path, field.get("default")),
+                        }
+                    )
                 continue
             target = next(
                 (item.key for item in CAPABILITIES if path.startswith(item.key + "_")),
@@ -2432,6 +2757,10 @@ class SuperAstrBotApp:
             self._fusion_settings = self._read_fusion_settings()
             if "empathy." in key and self._empathy_config is not None:
                 self._empathy_config = EmpathyConfig.from_mapping(self._config)
+            if "reply_gate." in key or "group." in key or "members." in key:
+                # 群聊语义、回复门控与群友域（含 A 目标语感参数）都由存活服务持有；
+                # 同步新配置使阈值、窗口、语感参数在功能页保存后立即生效。
+                self.refresh_capabilities()
             self._sync_fusion_services()
         except Exception as exc:  # noqa: BLE001
             self._warn("设置热应用失败（下次重载后生效）：%s", safe_detail(exc))
@@ -2549,8 +2878,103 @@ class SuperAstrBotApp:
         self._affinity_repo = AffinityRepository(db)
         self._graph_repo = GraphRepository(db)
         self._metrics_repo = MetricSeriesRepository(db)
+        self._member_utterances = MemberUtteranceRepository(db)
+        self._member_styles = MemberStyleProfileRepository(db)
         self._info("数据库就绪（schema v%s，FTS=%s）", CURRENT_VERSION, db.fts_available)
         return True
+
+    def _setup_trace(self) -> None:
+        """按配置启动 JSONL 追踪导出；关闭时不产生任何 IO。"""
+        from .spec.capabilities import get_path
+
+        if not bool(get_path(self._config, "trace.enabled", False)):
+            return
+        if self._data_dir is None:
+            return
+        try:
+            raw_dir = str(get_path(self._config, "trace.dir", "") or "").strip()
+            directory = Path(raw_dir) if raw_dir else self._data_dir / "trace"
+            retention = max(1, int(get_path(self._config, "trace.retention_days", 3) or 3))
+            log_level = str(get_path(self._config, "trace.log_level", "debug") or "debug").lower()
+            if log_level not in ("debug", "info", "off"):
+                log_level = "debug"
+            self._trace_log_level = log_level
+            self._trace_sink = TraceSink(
+                directory,
+                retention_days=retention,
+                max_payload_chars=int(
+                    get_path(self._config, "trace.max_payload_chars", 4000) or 4000
+                ),
+                redact=bool(get_path(self._config, "trace.redact", True)),
+                logger=self._logger,
+            )
+            self._trace_sink.start()
+            self._info("运行追踪已开启：%s（保留 %s 天）", directory, retention)
+        except Exception as exc:  # noqa: BLE001 - 追踪是旁路，失败不影响对话
+            self._warn("运行追踪初始化失败（不影响对话）：%s", safe_detail(exc))
+            self._trace_sink = None
+
+    def _trace(
+        self,
+        stage: str,
+        *,
+        status: str = "ok",
+        duration_ms: float = 0.0,
+        summary: str = "",
+        payload: Any = None,
+        trace_id: str | None = None,
+        umo: str | None = None,
+    ) -> None:
+        """写一条追踪事件；未开启或异常时静默跳过。"""
+        sink = self._trace_sink
+        if sink is None:
+            return
+        try:
+            ctx_id, ctx_umo = current_trace()
+            sink.emit(
+                stage,
+                trace_id=trace_id or ctx_id,
+                umo=umo or ctx_umo,
+                status=status,
+                duration_ms=duration_ms,
+                summary=summary,
+                payload=payload,
+            )
+        except Exception:  # pragma: no cover - 旁路绝不能打断业务
+            pass
+
+    _LOG_LEVEL_ORDER = {"debug": 0, "info": 1, "warn": 2, "error": 3}
+
+    def _trace_log(self, level: str, message: str, *args: Any) -> None:
+        """把运行日志镜像进追踪导出（stage=log.*），级别由 trace.log_level 控制。
+
+        debug 档不受 ``basic.debug_log`` 限制：追踪窗口要的是「完全输出」，
+        控制台日志的级别策略与此独立。写盘失败静默期内 sink 会自行丢弃 log.*，
+        因此这里无需感知失败状态。
+        """
+        sink = self._trace_sink
+        if sink is None:
+            return
+        if self._LOG_LEVEL_ORDER.get(level, 0) < self._LOG_LEVEL_ORDER.get(
+            self._trace_log_level, 0
+        ):
+            return
+        try:
+            text = message % args if args else message
+        except Exception:  # 参数与占位符不匹配时保底输出原模板
+            text = message
+        try:
+            trace_id, umo = current_trace()
+            sink.emit(
+                f"log.{level}",
+                trace_id=trace_id,
+                umo=umo,
+                status="error" if level == "error" else ("warn" if level == "warn" else "ok"),
+                summary=text[:500],
+                payload={"message": text},
+            )
+        except Exception:  # pragma: no cover - 镜像绝不影响业务
+            pass
 
     async def _setup_harness(self) -> bool:
         from .spec.capabilities import get_path
@@ -2681,6 +3105,16 @@ class SuperAstrBotApp:
                     self._harness.embedding,
                     VectorRepository(self._db),
                     max_scan=self._memory_config.vector_max_scan,
+                    epa_boost=(
+                        self._memory_config.rivermemo_epa_boost
+                        if self._enabled("rivermemo.enabled")
+                        else 0.0
+                    ),
+                    residual_boost=(
+                        self._memory_config.rivermemo_residual_boost
+                        if self._enabled("rivermemo.enabled")
+                        else 0.0
+                    ),
                 )
             )
 
@@ -2732,6 +3166,8 @@ class SuperAstrBotApp:
             identities=self._identities_repo,
             logger=self._logger,
         )
+        # 写入重试队列：采集/反思写库失败按退避重试并在 write_ops 留痕。
+        self._memory_service.write_queue = WriteRetryQueue(self._db, self._logger)
         self._journal_service = JournalService(
             config=self._journal_config,
             journals=self._journals_repo,
@@ -2765,6 +3201,9 @@ class SuperAstrBotApp:
 
         assert self._group_config is not None
         self._group_service = GroupChatService(config=self._group_config)
+
+        assert self._reply_gate_config is not None
+        self._reply_gate = ReplyGate(config=self._reply_gate_config)
 
         assert self._proactive_config is not None
         self._proactive_service = ProactiveService(
@@ -2819,6 +3258,7 @@ class SuperAstrBotApp:
         # 检索路在能力解析之后统一增删：图谱路依赖上面刚创建的服务实例。
         self._sync_retriever_routes()
         self._sync_group_gate()
+        self._sync_capture_sink()
         # 融合域（群友识别 / 三层人格 / 演化 / 共情 / 世界书 / 时序图谱 / 衰减 / 三级 / 回访队列）
         self._sync_fusion_services()
 
@@ -2897,6 +3337,23 @@ class SuperAstrBotApp:
         else:
             self._members_service = None
 
+        # 群友语感（A 目标）：原话采集 + 本群语感档案，仅 members 域启用时生效。
+        if (
+            self._members_service is not None
+            and self._members_config is not None
+            and self._member_utterances is not None
+            and self._member_styles is not None
+        ):
+            self._member_style_service = MemberStyleService(
+                config=self._members_config,
+                utterances=self._member_utterances,
+                profiles=self._member_styles,
+                clock=self._harness.host.now,
+                logger=self._logger,
+            )
+        else:
+            self._member_style_service = None
+
         # 世界书（AMBRACE Lorebook）
         if self._enabled("worldbook.enabled"):
             self._worldbook_service = WorldbookService(
@@ -2912,18 +3369,62 @@ class SuperAstrBotApp:
 
         # 时序图谱（LATRACE 进程内重写）：抽取器复用图谱域的确定性抽取配置
         if self._enabled("latrace.enabled") and self._graph_config is not None:
+            from .memory.tkg_aliases import DEFAULT_ALIAS_MAP, parse_alias_config
+
+            alias_table = dict(DEFAULT_ALIAS_MAP)
+            alias_table.update(
+                parse_alias_config((self._fusion_settings or {}).get("latrace_aliases"))
+            )
             self._tkg_service = TemporalGraphService(
                 db=self._db,
                 memories=self._memories,
                 extractor=_TkgExtractor(self._graph_config),
                 max_nodes=int(settings.get("latrace_max_nodes") or 4000),
-                recall_extra=int(settings.get("latrace_recall_extra") or 3),
+                # 图扩展召回是主链路的一部分（迁移方案 §1.3），补充候选默认 6 条
+                recall_extra=int(settings.get("latrace_recall_extra") or 6),
                 evidence_limit=int(settings.get("latrace_evidence_limit") or 3),
+                aliases=alias_table,
                 clock=self._harness.host.now,
                 logger=self._logger,
             )
+            # TKG 在记忆服务之后创建，走二次注入：主召回的图扩展由它承担
+            self._memory_service.set_tkg_service(self._tkg_service)
         else:
             self._tkg_service = None
+            self._memory_service.set_tkg_service(None)
+
+        # Flow 对话流（VCP Flow 的进程内实现）：按话题 + 时间窗跨端续接
+        if self._enabled("flow.enabled") and self._state_store is not None:
+            self._flow_tracker = FlowTracker(
+                self._state_store,
+                window_seconds=float((self._fusion_settings or {}).get("flow_window_seconds") or 1800.0),
+                logger=self._logger,
+            )
+        else:
+            self._flow_tracker = None
+
+        # TVS 变量表（{{var}} 模板复用）：挂在全局作用域，persona 注入时解析
+        if self._enabled("basic.enabled") and self._state_store is not None:
+            self._variable_table = VariableTable(self._state_store, scope_key="global")
+        else:
+            self._variable_table = None
+        if self._persona_service is not None:
+            self._persona_service.set_variable_resolver(
+                self._variable_table.resolve if self._variable_table is not None else None
+            )
+
+        # 元思考后台 Agent（只读巡检 + 建议，/sab metis-apply 显式执行）
+        if self._enabled("metis.enabled"):
+            self._metis_agent = MetaAgent(
+                db=self._db,
+                reviews=self._reviews_repo,
+                tkg=self._tkg_service,
+                store=self._state_store,
+                backlog_days=float((self._fusion_settings or {}).get("metis_backlog_days") or 7.0),
+                logger=self._logger,
+            )
+        else:
+            self._metis_agent = None
 
         # 艾宾浩斯衰减
         if self._enabled("memory.enabled"):
@@ -2965,6 +3466,8 @@ class SuperAstrBotApp:
                 "memory": self._memory_service,
                 "graph": self._graph_service,
                 "auto_review": self._auto_review_service,
+                # 元思考巡检没有独立「模块健康」服务面；接入 stats() 后可与能力开关同步展示。
+                "metis": self._metis_agent,
             },
             capabilities=lambda: dict(self._effective_capabilities),
             db=self._db,
@@ -2975,6 +3478,21 @@ class SuperAstrBotApp:
     async def _start_background(self) -> None:
         assert self._scheduler is not None and self._memory_service is not None
 
+        # 0) 启动自修复：清理孤儿向量/孤儿边 + PRAGMA 完整性检查（§9 韧性运维）
+        if self._db is not None:
+            try:
+                repair = await self_repair(self._db, logger=self._logger)
+                if (
+                    int(repair.get("orphan_vectors") or 0)
+                    or int(repair.get("orphan_tkg_edges") or 0)
+                    or int(repair.get("orphan_memory_entities") or 0)
+                ):
+                    self._info("启动自修复清理了孤立数据：%s", repair)
+                if str(repair.get("integrity")) not in ("ok", "unknown"):
+                    self._warn("数据库完整性检查异常：%s", repair.get("integrity"))
+            except Exception as exc:
+                self._warn("启动自修复失败：%s", safe_detail(exc))
+
         # 1) 修复中断写入（补齐索引/向量）
         try:
             repaired = await self._memory_service.repair()
@@ -2982,6 +3500,46 @@ class SuperAstrBotApp:
                 self._info("启动修复完成：%s 条", repaired)
         except Exception as exc:
             self._warn("启动修复失败：%s", safe_detail(exc))
+
+        # 1.4) 向量路预热：提供商刚就绪时首次 embed 可能长时间不返回（实测重启后
+        # 第一条 /sab search 会卡住，随后同一查询正常）。先发一次短文本，把连接与
+        # 模型初始化摊到启动阶段；超时/失败都不影响启动。
+        if (
+            self._memory_config is not None
+            and self._memory_config.vector_enabled
+            and self._harness is not None
+        ):
+            try:
+                warm = asyncio.ensure_future(self._harness.embedding.embed("预热"))
+                _, warm_pending = await asyncio.wait({warm}, timeout=8.0)
+                if warm_pending:
+                    warm.cancel()
+                    self._debug("Embedding 预热超时（>8s），跳过")
+                else:
+                    try:
+                        warm.result()
+                    except Exception as exc:  # noqa: BLE001
+                        self._debug("Embedding 预热失败：%s", safe_detail(exc))
+            except Exception as exc:  # noqa: BLE001
+                self._debug("Embedding 预热异常：%s", safe_detail(exc))
+
+        # 1.5) 向量回填：补齐历史缺向量的记忆（§1.5，向量路就绪才执行）
+        if (
+            self._memory_config is not None
+            and self._memory_config.vector_enabled
+            and self._harness.embedding.available
+        ):
+            try:
+                backfill = await self._memory_service.backfill_vectors()
+                if backfill.get("processed"):
+                    self._info(
+                        "向量回填完成：补齐 %s 条（处理 %s，跳过 %s）",
+                        backfill.get("backfilled"),
+                        backfill.get("processed"),
+                        backfill.get("skipped"),
+                    )
+            except Exception as exc:
+                self._warn("向量回填失败：%s", safe_detail(exc))
 
         # 2) 每日维护：衰减 + 清理缓冲
         self._scheduler.daily_at(
@@ -3272,6 +3830,16 @@ class SuperAstrBotApp:
     # ------------------------------------------------------------------ #
 
     async def on_llm_request(self, event: Any, request: Any) -> None:
+        """LLM 请求钩子入口：绑定追踪上下文后交给主体。"""
+        if not self._ready or request is None:
+            return
+        token = bind_trace(trace_ref_for(event))
+        try:
+            await self._on_llm_request(event, request)
+        finally:
+            reset_trace(token)
+
+    async def _on_llm_request(self, event: Any, request: Any) -> None:
         """LLM 请求钩子：注入记忆，再做请求级上下文治理。
 
         两条链路互相独立：记忆走 ``extra_user_content_parts``，上下文治理走 ``contexts``，
@@ -3287,16 +3855,56 @@ class SuperAstrBotApp:
         self._note_activity(view)
         self._remember_user_text(view)
         self._observe_persona(view)
+        self._trace(
+            "message.in",
+            summary=f"{'群聊' if view.is_group else '私聊'} · {view.display_user}",
+            payload={
+                "text": view.text,
+                "sender_id": view.sender_id,
+                "sender_name": view.sender_name,
+                "is_group": view.is_group,
+                "group_id": view.group_id,
+                "platform": view.platform,
+            },
+        )
         # 注入顺序即语义优先级：世界书（事实）→ 记忆（经历）→ 共情（语气）
         # → 既有拟人化（风格/黑话/好感度）→ 群友策略（对谁说话）→ 三层人格（我是谁）。
         # 每段都独立 try/except，任一失败不影响其余段，也不影响对话本身。
         await self._inject_worldbook(view, request)
         await self._inject_memory(view, request)
+        await self._inject_history_gap(view, request)
         await self._inject_empathy(view, request)
+        # L0 上下文瘦身：历史里的思维链只在发送侧剥离（不写回数据库），
+        # 治理器因此按真实对话体量估算，摘要/折叠也更少误触发。
+        self._strip_think_parts(request)
         await self._govern_context(view, request)
-        await self._inject_persona(view, request)
+        # 先注入「本群语感」；命中时跳过 Bot 自风格样本，避免两套 few-shot
+        # 同时挤占上下文（既费 token，也可能给出互相矛盾的措辞信号）。
+        member_voice_applied = await self._inject_member_voice(view, request)
+        await self._inject_persona(view, request, include_style=not member_voice_applied)
         await self._inject_members(view, request)
         await self._inject_forge(view, request)
+        await self._inject_group_style(view, request)
+        system_prompt = getattr(request, "system_prompt", "") or ""
+        contexts = getattr(request, "contexts", None) or []
+        extra_parts = getattr(request, "extra_user_content_parts", None) or []
+        tool_set = getattr(request, "func_tool", None)
+        self._trace(
+            "llm.request",
+            summary=(
+                f"system {len(system_prompt)} 字 · 上下文 {len(contexts)} 条"
+                f" · 工具 {'有' if tool_set else '无'}"
+            ),
+            payload={
+                "model": getattr(request, "model", None),
+                "system_prompt": system_prompt,
+                "system_prompt_chars": len(system_prompt),
+                "contexts": len(contexts),
+                "extra_parts": len(extra_parts),
+                "has_tools": bool(tool_set),
+                "prompt": getattr(request, "prompt", None),
+            },
+        )
 
     # ------------------------------------------------------------------ #
     # 融合域注入（世界书 / 共情 / 群友策略 / 三层人格）
@@ -3318,6 +3926,60 @@ class SuperAstrBotApp:
             )
             record(METRIC_INJECT_BLOCKS)
             record(METRIC_INJECT_CHARS, total=float(result.get("chars") or 0))
+            self._trace(
+                "prompt.inject",
+                summary=f"世界书 {len(result.get('ids') or [])} 条 · {result.get('chars') or 0} 字",
+                payload={"block": "worldbook", "ids": result.get("ids"), "chars": result.get("chars"), "reason": result.get("reason")},
+            )
+
+    async def _inject_history_gap(self, view: EventView, request: Any) -> None:
+        """历史断层提示：距上次对话超过阈值时，明确告诉模型「中间隔了多久」。
+
+        便签在消息采集时写入（capture 先于本方法），这里消费一次即清。
+        治『你刚才不还聊了会儿 punk』——框架历史跨停机/跨天时，模型把旧轮次当刚才。
+        """
+        if self._memory_service is None or self._harness is None:
+            return
+        scope = self.memory_scope_for(view)
+        note_key = f"gap_note:{scope.key}"
+        try:
+            note = await self._state_store.get(note_key)
+        except Exception as exc:  # noqa: BLE001
+            self._debug("断层便签读取异常：%s", safe_detail(exc))
+            return
+        if not isinstance(note, dict) or not note:
+            return
+        try:
+            await self._state_store.delete(note_key)
+        except Exception:  # noqa: BLE001
+            pass
+        gap_seconds = float(note.get("gap_seconds") or 0.0)
+        prev_ts = float(note.get("prev_ts") or 0.0)
+        if gap_seconds <= 0 or prev_ts <= 0:
+            return
+        days = int(gap_seconds // 86400)
+        hours = int((gap_seconds % 86400) // 3600)
+        gap_text = f"{days} 天 {hours} 小时" if days else f"{hours} 小时"
+        now_text = time.strftime("%Y-%m-%d %H:%M")
+        prev_text = time.strftime("%Y-%m-%d %H:%M", time.localtime(prev_ts))
+        body = (
+            "【时间感】\n"
+            f"- 距上次对话已过去 {gap_text}：上次是 {prev_text}，现在是 {now_text}。\n"
+            "- 会话历史与记忆里的「刚才」都可能指上一次对话；提到旧事时带上时间，不要当成刚刚发生。"
+        )
+        try:
+            result = self._harness.time_anchor_injector.inject(request, [body], prefer="auto")
+        except Exception as exc:  # noqa: BLE001 - 提示失败不影响对话
+            self._debug("时间断层提示注入异常：%s", safe_detail(exc))
+            return
+        if getattr(result, "applied", False):
+            self._debug("历史断层提示已注入（隔了 %s）", gap_text)
+            record(METRIC_INJECT_BLOCKS)
+            self._trace(
+                "prompt.inject",
+                summary=f"时间断层提示（隔 {gap_text}）",
+                payload={"block": "time_anchor", "gap_seconds": round(gap_seconds)},
+            )
 
     async def _inject_empathy(self, view: EventView, request: Any) -> None:
         """共情三阶段：识别到情绪才注入语气指引。"""
@@ -3329,11 +3991,25 @@ class SuperAstrBotApp:
         except Exception as exc:  # noqa: BLE001
             self._warn("共情注入异常：%s", safe_detail(exc))
             return
+        forge = self._forge_service
+        if forge is not None and result.get("emotion"):
+            try:
+                if await forge.apply_emotion(
+                    str(result.get("emotion")), float(result.get("intensity") or 0.0)
+                ):
+                    self._debug("心情已随共情更新：%s", result.get("emotion"))
+            except Exception as exc:  # noqa: BLE001 - 心情更新不影响对话
+                self._debug("心情更新异常：%s", safe_detail(exc))
         if result.get("applied"):
             self._debug(
                 "共情注入：%s（%.2f）", result.get("emotion"), result.get("intensity") or 0.0
             )
             record(METRIC_INJECT_BLOCKS)
+            self._trace(
+                "prompt.inject",
+                summary=f"共情 {result.get('emotion')}（{result.get('intensity') or 0:.2f}）",
+                payload={"block": "empathy", "emotion": result.get("emotion"), "intensity": result.get("intensity"), "guidance": result.get("guidance")},
+            )
 
     async def _inject_members(self, view: EventView, request: Any) -> None:
         """群友策略：有档案才注入，只做表层微调。"""
@@ -3360,6 +4036,11 @@ class SuperAstrBotApp:
             self._debug("群友策略已注入（%s 字）", getattr(result, "chars", 0))
             record(METRIC_INJECT_BLOCKS)
             record(METRIC_INJECT_CHARS, total=float(getattr(result, "chars", 0) or 0))
+            self._trace(
+                "prompt.inject",
+                summary=f"群友策略 {getattr(result, 'chars', 0)} 字",
+                payload={"block": "members", "chars": getattr(result, "chars", 0)},
+            )
 
     async def _inject_forge(self, view: EventView, request: Any) -> None:
         """三层人格（含可选双过程内省）：单人格内核，随时可注入。"""
@@ -3379,18 +4060,135 @@ class SuperAstrBotApp:
             )
             record(METRIC_INJECT_BLOCKS)
             record(METRIC_INJECT_CHARS, total=float(result.get("chars") or 0))
+            self._trace(
+                "prompt.inject",
+                summary=f"三层人格 {result.get('chars') or 0} 字",
+                payload={"block": "forge", "chars": result.get("chars"), "introspected": result.get("introspected")},
+            )
+
+    async def _inject_group_style(self, view: EventView, request: Any) -> None:
+        """群聊表达约束 + 时段语气：只在群聊注入，独立标记，不改人格设定原文。"""
+        if not view.is_group or self._harness is None:
+            return
+        hour = time.localtime().tm_hour
+        if 0 <= hour < 6:
+            hint = "现在是凌晨，你有点困，话比平时少，会顺口劝对方睡。"
+        elif 7 <= hour < 9:
+            hint = "现在是早上，你可能在赶时间，回复短。"
+        elif 12 <= hour < 14:
+            hint = "现在是午饭时间，可以提一句吃饭。"
+        elif 23 <= hour < 24:
+            hint = "现在很晚了，你困了，别聊太长。"
+        else:
+            hint = ""
+        body = (
+            "【群聊表达】\n"
+            "- 像群友说话：句长跟本群常见节奏；能一条说完就一条，确实要补充时再分第二条，最多 3 条，宁短勿绕。\n"
+            "- 先接住对方刚说的那件具体事：可以用对方用过的词、提对方提过的细节；"
+            "接不住就问一句具体的，不要给孤立的表态。\n"
+            "- 不主动辱骂、不歧视、不造谣；被冒犯、被调戏或被无理问责时，可以尖锐反击、反问、怼回去，"
+            "不用维持客气，但不对无关的人开火。\n"
+            "- 不用书面连接词（首先/其次/总的来说），不用排比句，不解释自己的设定。\n"
+            "- 不要主动谈自己的身份、模型或实现；把注意力放在对方说的具体事上。"
+        )
+        if hint:
+            body += f"\n【时间感】{hint}"
+        try:
+            result = self._harness.group_style_injector.inject(request, [body], prefer="auto")
+        except Exception as exc:  # noqa: BLE001 - 注入失败不影响对话
+            self._debug("群聊表达约束注入异常：%s", safe_detail(exc))
+            return
+        if getattr(result, "applied", False):
+            self._debug("群聊表达约束已注入（%s 字）", getattr(result, "chars", 0))
+            record(METRIC_INJECT_BLOCKS)
+            record(METRIC_INJECT_CHARS, total=float(getattr(result, "chars", 0) or 0))
+            self._trace(
+                "prompt.inject",
+                summary=f"群聊表达约束 {getattr(result, 'chars', 0)} 字",
+                payload={"block": "group_style", "chars": getattr(result, "chars", 0), "hour": hour},
+            )
+
+    async def _inject_member_voice(self, view: EventView, request: Any) -> None:
+        """本群语感：用群友原话统计出的句长/标点/语气词/样例，只在群聊注入。
+
+        与「群聊表达」的分工：
+        - 群聊表达是固定规则（短句、别书面化）；
+        - 本群语感是**数据驱动**的本群说话方式，样本来自群友而不是 Bot 自己。
+        没有样本时静默跳过，零影响。
+        """
+        service = self._member_style_service
+        if service is None or self._harness is None:
+            return False
+        if not self._enabled("members.enabled"):
+            return False
+        try:
+            body = await service.inject_block(view)
+        except Exception as exc:  # noqa: BLE001 - 注入失败不影响对话
+            self._debug("本群语感注入异常：%s", safe_detail(exc))
+            return False
+        if not body:
+            return False
+        try:
+            result = self._harness.group_voice_injector.inject(request, [body], prefer="auto")
+        except Exception as exc:  # noqa: BLE001
+            self._debug("本群语感写入异常：%s", safe_detail(exc))
+            return False
+        applied = bool(getattr(result, "applied", False))
+        if applied:
+            self._debug("本群语感已注入（%s 字）", getattr(result, "chars", 0))
+            record(METRIC_INJECT_BLOCKS)
+            record(METRIC_INJECT_CHARS, total=float(getattr(result, "chars", 0) or 0))
+            self._trace(
+                "prompt.inject",
+                summary=f"本群语感 {getattr(result, 'chars', 0)} 字",
+                payload={"block": "member_voice", "chars": getattr(result, "chars", 0)},
+            )
+        return applied
 
     async def _inject_memory(self, view: EventView, request: Any) -> None:
         """召回并注入长期记忆；失败只降级。"""
         if self._memory_service is None or not self._enabled("memory.enabled"):
             return
 
+        self._record_member_utterance(view)
         if self._enabled("memory.capture"):
             self._capture_user_message(view)
 
         scope = self.memory_scope_for(view)
+        # 跨会话识人（default_scope 切到 session 后的补全）：无论当前作用域是什么，
+        # 都解析说话人的 user 作用域并随召回并查——user 域记忆（default_scope=user
+        # 时期写入的存量）不再因作用域切换而召不回；说话人档案（认人注入）同步生效。
+        user_scope: MemoryScope | None = None
         try:
-            result = await self._memory_service.recall(scope, view.text)
+            identity = self.resolve_user_identity(view)
+            if identity.user_key:
+                user_scope = MemoryScope.for_user(identity.user_key)
+        except Exception as exc:  # 身份解析失败只影响认人，不影响正常召回
+            self._debug("说话人身份解析失败：%s", exc)
+        speaker_name = view.display_user if user_scope is not None else ""
+
+        # Flow 对话流（§7）：同一话题 + 时间窗内续接情境，跨端按参与者交集。
+        # 命中 Flow 话题的记忆在召回层小幅加权，私聊追问群聊话题也能带出语境。
+        flow_topic = ""
+        if self._flow_tracker is not None and self._enabled("flow.enabled"):
+            try:
+                flow = await self._flow_tracker.continue_or_new(
+                    scope.key,
+                    view.text,
+                    participants=[view.sender_id] if view.sender_id else (),
+                )
+                flow_topic = flow.topic
+            except Exception as exc:  # Flow 失败不影响召回
+                self._debug("Flow 续接失败：%s", safe_detail(exc))
+
+        try:
+            result = await self._memory_service.recall(
+                scope,
+                view.text,
+                speaker_name=speaker_name,
+                user_scope=user_scope,
+                flow_topic=flow_topic,
+            )
         except Exception as exc:  # 召回失败不影响对话
             self._warn("记忆召回失败：%s", safe_detail(exc))
             return
@@ -3399,6 +4197,56 @@ class SuperAstrBotApp:
         observe(METRIC_RETRIEVAL_LATENCY_MS, result.elapsed_ms)
         if result.items:
             record(METRIC_RETRIEVAL_HITS, total=float(len(result.items)))
+        self._trace(
+            "memory.recall",
+            duration_ms=result.elapsed_ms,
+            summary=f"召回 {len(result.items)} 条（{result.route_summary}）",
+            payload={
+                "query": view.text,
+                "route_summary": result.route_summary,
+                "elapsed_ms": round(float(result.elapsed_ms or 0.0), 2),
+                "degraded": result.degraded,
+                "rerank": result.rerank_summary,
+                "has_speaker_note": bool(result.speaker_note),
+                "items": [
+                    {
+                        "id": item.id,
+                        "kind": item.kind,
+                        "score": round(float(item.score or 0.0), 4),
+                        "importance": item.importance,
+                        "content": str(item.content or "")[:500],
+                    }
+                    for item in result.items[:10]
+                ],
+                "routes": [
+                    {
+                        "route": outcome.route,
+                        "hits": len(outcome.candidates),
+                        "elapsed_ms": round(float(outcome.elapsed_ms or 0.0), 2),
+                        "error": outcome.error,
+                    }
+                    for outcome in result.outcomes
+                ],
+            },
+        )
+
+        # 说话人档案：独立注入域，直接写 system_prompt（主对话）。
+        # 必须先于「无召回」短路——哪怕这条消息相似度全军覆没，老熟人也不能被当陌生人。
+        if result.speaker_note and self._harness is not None:
+            identity = result.speaker_note + (
+                f"\n{result.speaker_block}" if result.speaker_block else ""
+            )
+            try:
+                ident = self._harness.speaker_injector.inject(
+                    request, [identity], prefer="system_prompt"
+                )
+            except Exception as exc:
+                self._warn("说话人档案注入异常：%s", safe_detail(exc))
+            else:
+                if ident.applied:
+                    self._debug("说话人档案已写入 system_prompt（%s 字）", ident.chars)
+                else:
+                    self._debug("说话人档案未注入：%s", ident.reason)
 
         if not result.items:
             self._debug("未召回记忆（%s）", result.route_summary)
@@ -3409,6 +4257,25 @@ class SuperAstrBotApp:
         except Exception as exc:
             self._warn("记忆注入失败：%s", safe_detail(exc))
             return
+
+        self._trace(
+            "memory.inject",
+            status="ok" if inject_result.applied else "skip",
+            summary=(
+                f"注入 {inject_result.chars or 0} 字（{inject_result.method}）"
+                if inject_result.applied
+                else f"未注入：{inject_result.reason}"
+            ),
+            payload={
+                "method": inject_result.method,
+                "chars": inject_result.chars,
+                "parts": inject_result.parts,
+                "fallback": inject_result.fallback,
+                "reason": inject_result.reason,
+                "items": len(result.items),
+                "route": result.route_summary,
+            },
+        )
 
         if inject_result.applied:
             record(METRIC_INJECT_BLOCKS, count=max(1, int(inject_result.parts or 1)))
@@ -3450,13 +4317,37 @@ class SuperAstrBotApp:
             return
         self._info("记忆注入（%s）：%s 条 / %s 字符；检索路 %s", method, items, chars, route)
 
+    def _strip_think_parts(self, request: Any) -> None:
+        """发送侧剥离会话历史里的思维链（think parts）。
+
+        框架把每轮完整推理存进了 conversations 历史，旧思维链随每次请求重发，
+        实测单次请求被抬到 ~40k tokens、对话内容被淹没（2026-10-24 诊断）。
+        只改本次请求的 ``contexts``，不写回数据库；非列表 / 非 dict 消息一律不动。
+        """
+        contexts = getattr(request, "contexts", None)
+        if not isinstance(contexts, list):
+            return
+        for message in contexts:
+            if not isinstance(message, dict):
+                continue
+            content = message.get("content")
+            if not isinstance(content, list):
+                continue
+            kept = [
+                part
+                for part in content
+                if not (isinstance(part, dict) and part.get("type") == "think")
+            ]
+            if len(kept) != len(content):
+                message["content"] = kept or "[此前推理已折叠]"
+
     async def _govern_context(self, view: EventView, request: Any) -> None:
         """请求级上下文治理：仅在估算超过阈值时动手。"""
         governor = self._context_governor
         if governor is None or not self._enabled("context.enabled"):
             return
         try:
-            result = await governor.govern(request, session_key=view.umo)
+            result = await governor.govern(request, session_key=view.umo, query=view.text)
         except Exception as exc:  # 治理失败不影响对话
             self._warn("上下文治理异常：%s", safe_detail(exc))
             return
@@ -3486,28 +4377,45 @@ class SuperAstrBotApp:
         if service is None or self._scope is None or not self._persona_any():
             return
         text = view.text
+        # 好感度是「读-衰减-写」：同一用户连发两条时两个后台任务可能读到同一个旧值，
+        # 后写的覆盖先写的（丢一次交互）。按发送者串行化，代价可忽略。
+        gate_key = f"persona:{view.sender_id or view.umo}"
 
         async def _task() -> None:
             try:
-                await service.observe_user(view, text)
+                if self._gate is not None:
+                    async with self._gate.write(gate_key):
+                        await service.observe_user(view, text)
+                else:
+                    await service.observe_user(view, text)
             except Exception as exc:  # 学习失败不影响对话
                 self._warn("拟人化学习观测失败：%s", safe_detail(exc))
 
         self._scope.spawn(_task(), name="persona-observe")
 
-    async def _inject_persona(self, view: EventView, request: Any) -> None:
-        """把风格示例 / 黑话含义 / 关系语气写成本次请求的临时内容块。"""
+    async def _inject_persona(
+        self, view: EventView, request: Any, *, include_style: bool = True
+    ) -> None:
+        """把风格示例 / 黑话含义 / 关系语气写成本次请求的临时内容块。
+
+        ``include_style=False`` 时只跳过 Bot 自风格 few-shot，黑话与好感度照常注入。
+        """
         service = self._persona_service
         if service is None or not self._persona_any():
             return
         try:
-            detail = await service.inject(request, view)
+            detail = await service.inject(request, view, include_style=include_style)
         except Exception as exc:  # 注入失败不影响对话
             self._warn("拟人化学习注入失败：%s", safe_detail(exc))
             return
         if detail:
             record(METRIC_INJECT_BLOCKS)
             self._debug("拟人化学习注入：%s", detail)
+            self._trace(
+                "prompt.inject",
+                summary="拟人化学习注入",
+                payload={"block": "persona", "detail": detail, "include_style": include_style},
+            )
 
     async def _learn_style(self, view: EventView, reply_text: str) -> None:
         """把「用户上一条消息 → 本次回复」配对成风格样本。"""
@@ -3530,33 +4438,190 @@ class SuperAstrBotApp:
             self._debug("风格学习（%s）：%s", view.umo, outcome.reason)
 
     async def on_group_message(self, event: Any) -> None:
-        """群消息钩子：读空气决定本次是否需要 Bot 参与。
+        """群消息钩子：先过「回复门控」（被 @ 时），再走「读空气」（主动插话）。
 
-        只有在 ``group.enabled`` 开启时该 handler 才会被激活（见 harness 的 filter 门控），
-        因此能力关闭时本方法不会被调用，插件对群聊完全没有影响。
+        门控（见 harness 的 filter）在 ``group.enabled`` 或 ``reply_gate.enabled`` 任一开启时
+        即放行，因此本方法可能处理两类消息：
+
+        1. 被 @ / 引用 / 唤醒词点名 → 交给 ``ReplyGate``：攒话 + 选择性沉默，避免「问一句
+           回一句」；
+        2. 未被点名 → 交给 ``GroupChatService`` 的「读空气」决定是否主动插话。
+
+        若 ``reply_gate`` 开启但本条未 @（且 ``group`` 关闭），filter 已把消息误唤醒，
+        这里用 ``stop_event()`` 重新静默，防止「群聊每句话都回」。
         """
-        service = self._group_service
-        if service is None or not self._enabled("group.enabled"):
+        gate = self._reply_gate
+        group_enabled = self._enabled("group.enabled")
+        if gate is None and not group_enabled:
             return
 
         view = to_event_view(event)
+        text = (view.text or "").strip()
+        if text.startswith("/"):
+            return  # 指令不纳入门控，交给框架处理
+
         signals = to_group_signals(event)
+        addressed = bool(signals.wake or signals.mentioned)
+        trace_id, trace_umo = trace_ref_for(event)
         try:
-            decision = await service.decide(view, signals)
+            if gate is not None and gate.config.enabled and addressed:
+                decision = await gate.decide(view)
+                await apply_group_decision(event, decision)
+                self._debug("回复门控（群@，%s）：%s", view.umo, decision.reason)
+                self._trace(
+                    "reply.gate",
+                    trace_id=trace_id,
+                    umo=trace_umo,
+                    status="skip" if getattr(decision, "action", "") == "silent" else "ok",
+                    summary=f"群@门控：{getattr(decision, 'action', '')} · {decision.reason}",
+                    payload={
+                        "source": "reply_gate",
+                        "action": getattr(decision, "action", ""),
+                        "reason": decision.reason,
+                        "merged": getattr(decision, "merged", 0),
+                        "addressed": addressed,
+                    },
+                )
+                return
+            if group_enabled and self._group_service is not None:
+                decision = await self._group_service.decide(view, signals)
+                await apply_group_decision(event, decision)
+                self._trace(
+                    "reply.gate",
+                    trace_id=trace_id,
+                    umo=trace_umo,
+                    status="skip" if decision.action == "silent" else "ok",
+                    summary=f"读空气：{decision.action} · {decision.reason}",
+                    payload={
+                        "source": "group",
+                        "action": decision.action,
+                        "reason": decision.reason,
+                        "attention": round(float(decision.attention or 0.0), 4),
+                        "merged": decision.merged,
+                        "addressed": addressed,
+                    },
+                )
+                if decision.action == "silent":
+                    self._info(
+                        "群聊静默（%s）：%s，分数 %.3f", view.umo, decision.reason, decision.attention
+                    )
+                elif decision.action == "backchannel":
+                    self._group_service.record_bot_reply(view.umo, decision.text)
+                    self._info("群聊短反应（%s）：%s → %s", view.umo, decision.reason, decision.text)
+                elif decision.action == "hold":
+                    self._info("群聊犹豫（%s）：%s", view.umo, decision.reason)
+                elif decision.action in ("interject", "take_turn"):
+                    record(METRIC_GROUP_INTERJECT)
+                    self._info(
+                        "群聊插话（%s）：%s，分数 %.3f，合并 %s 条",
+                        view.umo,
+                        decision.reason,
+                        decision.attention,
+                        decision.merged,
+                    )
+                return
+            # reply_gate 开启但本条未 @（且 group 关闭）：重新静默误唤醒的消息。
+            if gate is not None and gate.config.enabled and not addressed:
+                event.stop_event()
+                self._trace(
+                    "reply.gate",
+                    trace_id=trace_id,
+                    umo=trace_umo,
+                    status="skip",
+                    summary="未点名，重新静默",
+                    payload={"source": "reply_gate", "action": "silent", "addressed": False},
+                )
+                return
         except asyncio.CancelledError:
             raise
         except Exception as exc:  # 决策失败按框架原判定处理
             self._warn("群聊语义决策异常：%s", safe_detail(exc))
             return
 
+    async def on_private_message(self, event: Any) -> None:
+        """私聊钩子：让私聊也走「回复门控」（攒话 + 选择性沉默）。
+
+        私聊没有 wake / mentioned 概念，所有私聊消息都视为「被点名」纳入门控。门控关闭时
+        本方法直接返回，框架按默认行为每条必回；开启后问句必回、废话必跳、非问句闲聊按
+        ``silence_rate`` 概率不接茬。
+        """
+        gate = self._reply_gate
+        if gate is None or not gate.config.enabled:
+            return
+
+        view = to_event_view(event)
+        text = (view.text or "").strip()
+        if text.startswith("/"):
+            return  # 指令不纳入门控，交给框架处理
+
+        trace_id, trace_umo = trace_ref_for(event)
+        try:
+            decision = await gate.decide(view)
+        except asyncio.CancelledError:
+            raise
+        except Exception as exc:  # 门控异常不应打断对话
+            self._warn("私聊回复门控异常：%s", safe_detail(exc))
+            return
+
         if decision.action == "silent":
-            self._debug("群聊静默（%s）：%s", view.umo, decision.reason)
+            self._debug("回复门控（私聊，%s）：%s", view.umo, decision.reason)
         elif decision.action == "interject":
-            record(METRIC_GROUP_INTERJECT)
             self._debug(
-                "群聊插话（%s）：%s，合并 %s 条", view.umo, decision.reason, decision.merged
+                "回复门控（私聊，%s）：%s，合并 %s 条",
+                view.umo,
+                decision.reason,
+                decision.merged,
             )
-        apply_group_decision(event, decision)
+        self._trace(
+            "reply.gate",
+            trace_id=trace_id,
+            umo=trace_umo,
+            status="skip" if decision.action == "silent" else "ok",
+            summary=f"私聊门控：{decision.action} · {decision.reason}",
+            payload={
+                "source": "reply_gate",
+                "action": decision.action,
+                "reason": decision.reason,
+                "merged": getattr(decision, "merged", 0),
+            },
+        )
+        apply_reply_decision(event, decision)
+
+    def capture_message(self, event: Any) -> None:
+        """全量消息采集：机器人未参与的对话也进入素材缓冲（纯旁路）。
+
+        设计动机：此前捕获只挂在 ``on_llm_request``——只有机器人被唤醒要回话
+        那一轮才记素材，群里的普通闲聊永远进不了缓冲，反思因此长期无米下锅
+        （表现为「不像 livingmemory 那样定期产出长记忆」）。本方法对每条消息
+        做一次轻量捕获；是否入缓冲仍由 ``memory.capture`` / ``capture_groups``
+        / ``capture_private`` 决定。好感度 / 黑话观测仍只在对话链路做：
+        未经确认的消息未必是对机器人说的，不据此累积好感。
+
+        调用方是 harness 的 ``PassiveCaptureFilter``（唤醒判定阶段的 filter），
+        因此本方法必须是**同步**且**不抛异常**：框架会把 filter 的异常当作插件
+        报错并终止事件。
+        """
+        try:
+            if not self._ready:
+                return
+            view = to_event_view(event)
+            if view.stopped or not view.text.strip():
+                return
+            self._note_activity(view)
+            # 语感素材与记忆缓冲独立：即使长期记忆采集关闭，群友原话仍可服务语感。
+            self._record_member_utterance(view)
+            if self._enabled("memory.capture"):
+                self._capture_user_message(view)
+        except Exception as exc:  # noqa: BLE001  采集绝不能影响消息链路
+            self._debug("全量采集异常：%s", safe_detail(exc))
+
+    async def on_any_message(self, event: Any) -> None:
+        """兼容入口：保留给外部调用方与测试，实际逻辑见 ``capture_message``。
+
+        采集已改为 filter 内的同步调用；本方法不再注册为 handler（注册 ALL
+        handler 会把每条群消息标记为「已唤醒」，见 harness/astrbot_capture.py）。
+        """
+        self.capture_message(event)
 
     async def on_after_message_sent(self, event: Any) -> None:
         """消息发送后钩子：记录会话活动，并把 Bot 回复放入对话缓冲。"""
@@ -3567,15 +4632,196 @@ class SuperAstrBotApp:
         from .harness.astrbot_event import extract_result_text
 
         text = extract_result_text(event)
-        reply = text.strip()
+        # 分段发送后，结果链已被分段器清空；完整回复由分段器挂在事件上，
+        # 否则记忆里只会留下半句话。
+        reply = (getattr(event, "_sab_full_reply", "") or text).strip()
+        # 先剥思维链再进入任何下游（缓冲 / 风格学习 / 人格演化）：
+        # 模型把 reasoning 拼进正文时，原样落库会污染长期记忆与语感样本。
+        reply = sanitize_reply_text(reply)
+        if not reply:
+            self._debug("回复清洗后为空，跳过后处理（疑似只有思维链）")
+            return
+        trace_id, trace_umo = trace_ref_for(event)
+        self._trace(
+            "message.out",
+            trace_id=trace_id,
+            umo=trace_umo,
+            summary=f"回复 {len(reply)} 字",
+            payload={
+                "text": reply,
+                "chars": len(reply),
+                "split": getattr(event, "_sab_split_completed", False),
+            },
+        )
+        # 分段器自行发送时会绕过框架 respond 阶段的 “Prepare to send” 日志，
+        # 这里补一条 INFO，保证日志里始终能看到本轮实际发出的机器人回复。
+        self._info(
+            "机器人回复 - %s: %s",
+            view.display_user,
+            truncate(reply, 1000),
+        )
         self._note_activity(view, reply_text=reply)
+        self._maybe_followup(view, reply)
         if self._enabled("persona.style") and reply:
             await self._learn_style(view, reply)
         # 融合域：人格演化 + 动态状态推进（规则判定，零模型调用）
         await self._observe_evolution(view, reply)
         if not self._enabled("memory.capture") or not reply:
             return
+        # 与用户消息采集同一套排除规则（对称过滤）：被排除发送者的会话不能出现
+        # 「只有 Bot 说话」的单边缓冲——此类素材曾让反思凭空虚构对方的言行
+        memory = self._memory_config
+        if memory and memory.capture_block and self._capture_blocked(view, memory.capture_block):
+            return
         self._queue_buffer(view, f"我：{truncate(reply, 500)}")
+
+    def _maybe_followup(self, view: EventView, reply: str) -> None:
+        """主回复发出后，偶尔延迟 2-5 秒补一句短话（像群友的「补充/反悔」）。
+
+        只在群聊、本轮回复超过 30 字时按 ``group.followup_rate`` 掷骰；短语从
+        固定池随机取，不调用模型；经宿主直发（不走结果链），因此不会再进
+        发送后钩子，也不写记忆——避免递归与重复采集。
+        """
+        if not view.is_group or len(reply) <= 30:
+            return
+        from .spec.capabilities import get_path
+
+        try:
+            rate = float(get_path(self._config, "group.followup_rate", 0.12))
+        except (TypeError, ValueError):
+            rate = 0.12
+        if rate <= 0.0 or random.random() >= max(0.0, min(rate, 0.3)):
+            return
+        line = random.choice(_FOLLOWUP_LINES)
+        umo = view.umo
+        self._spawn(self._delayed_followup(umo, line), name="group-followup")
+
+    async def _delayed_followup(self, umo: str, line: str) -> None:
+        await asyncio.sleep(random.uniform(2.0, 5.0))
+        if self._harness is None:
+            return
+        try:
+            sent = bool(await self._harness.host.send_message(umo, line))
+        except Exception as exc:  # noqa: BLE001 - 补一句失败不影响任何东西
+            self._debug("补一句发送失败：%s", safe_detail(exc))
+            return
+        if sent:
+            self._debug("已补一句（%s）：%s", umo, line)
+
+    async def on_decorating_result(self, event: Any) -> None:
+        """发送前钩子：按配置把长回复拆成几条短消息依次发出（默认关闭）。
+
+        放在这里而不是发送后：此时消息链已定型、还没交给平台，改动对记忆采集、
+        人格与群聊门控完全透明；失败也只影响"切不切"，不影响"发不发"。
+        """
+        from .spec.capabilities import get_path
+
+        # 发送前先剥思维链：即使分段关闭，也不能把 reasoning 原样发给群友。
+        self._sanitize_outbound_result(event)
+        if not bool(get_path(self._config, "splitter.enabled", False)):
+            return
+        # 统一在发送前等待一次。放在分段器之前，保证「单段 / 多段 / 因流式或
+        # 非纯文本被分段器跳过」的回复都不会瞬发；分段器看到标记后不再重复首段延迟。
+        await self._apply_reply_delay(event)
+        try:
+            config = SplitConfig.from_mapping(self._config)
+        except Exception as exc:  # 配置异常不该影响正常回复
+            self._debug("分段配置解析失败：%s", safe_detail(exc))
+            return
+        try:
+            split_done = await apply_split(
+                event, context=self._context, config=config, logger=self._logger
+            )
+        except asyncio.CancelledError:
+            raise
+        except Exception as exc:
+            self._debug("对话分段异常（按原样发送）：%s", safe_detail(exc))
+            return
+        trace_id, trace_umo = trace_ref_for(event)
+        self._trace(
+            "reply.split",
+            trace_id=trace_id,
+            umo=trace_umo,
+            summary=(
+                f"分段 {getattr(event, '_sab_segment_count', 1)} 段"
+                if split_done
+                else "未分段（单段发送）"
+            ),
+            payload={
+                "split_done": split_done,
+                "segments": getattr(event, "_sab_segment_count", 1),
+                "chars": len(str(getattr(event, "_sab_full_reply", "") or "")),
+            },
+        )
+        if split_done and getattr(event, "_sab_split_completed", False):
+            # 方案 A：全部段已由分段器发出、链已清空并终止事件，框架不会再走发送
+            # 阶段（也就不会触发 after_message_sent）——这里手动补一次发送后处理，
+            # 保证记忆采集 / 风格学习 / 人格演化不丢这轮回复。
+            try:
+                await self.on_after_message_sent(event)
+            except Exception as exc:  # noqa: BLE001 - 补偿失败不影响已发出的消息
+                self._debug("分段后补偿采集失败：%s", safe_detail(exc))
+
+    async def _apply_reply_delay(self, event: Any) -> None:
+        """发送前统一等待一次，覆盖单段/多段/被分段器跳过的所有路径。
+
+        以前只有多段回复才等，单段回复直接交给框架，导致「短回复秒回」。
+        现在在 ``on_decorating_result`` 的最前面算一次延迟并打标记，分段器
+        看到标记后只保留段间停顿，不会重复等待。
+        """
+        if getattr(event, "_sab_timing_applied", False):
+            return
+        try:
+            config = SplitConfig.from_mapping(self._config)
+            if not config.enabled:
+                return
+            result = event.get_result() if hasattr(event, "get_result") else None
+            getter = getattr(result, "get_plain_text", None)
+            text = str(getter() or "") if callable(getter) else ""
+            if not text.strip():
+                return
+            read_chars = len(str(getattr(event, "message_str", "") or ""))
+            delay = human_first_delay(config.profile(), text, read_chars=read_chars)
+            if delay > 0:
+                await asyncio.sleep(delay)
+            setattr(event, "_sab_timing_applied", True)
+            self._info(
+                "回复前停顿 %.1fs（读 %s 字 / 回复 %s 字）",
+                delay,
+                read_chars,
+                len(text),
+            )
+        except asyncio.CancelledError:
+            raise
+        except Exception as exc:  # noqa: BLE001 - 延迟失败按原速发送
+            self._debug("回复前延迟失败（按原速发送）：%s", safe_detail(exc))
+
+    def _sanitize_outbound_result(self, event: Any) -> None:
+        """把结果链里的思维链剥掉；失败时保持原样（宁可原样发，也不阻断发送）。"""
+        try:
+            result = event.get_result() if hasattr(event, "get_result") else None
+            chain = getattr(result, "chain", None)
+            plain = getattr(getattr(compat, "SYMBOLS", None), "Plain", None)
+            changed = False
+            if plain is not None and isinstance(chain, list):
+                for component in chain:
+                    if not isinstance(component, plain):
+                        continue
+                    original = str(getattr(component, "text", "") or "")
+                    cleaned = sanitize_reply_text(original)
+                    if cleaned != original:
+                        component.text = cleaned
+                        changed = True
+            full = str(getattr(event, "_sab_full_reply", "") or "")
+            if full:
+                cleaned_full = sanitize_reply_text(full)
+                if cleaned_full != full:
+                    setattr(event, "_sab_full_reply", cleaned_full)
+                    changed = True
+            if changed:
+                self._debug("发送前已剥离思维链")
+        except Exception as exc:  # noqa: BLE001 - 清洗失败不阻断发送
+            self._debug("发送前清洗异常（按原样发送）：%s", safe_detail(exc))
 
     async def _observe_evolution(self, view: EventView, reply: str) -> None:
         """消息发送后推进人格演化与状态；顺带把本轮文本增量入时序图谱。
@@ -3612,10 +4858,19 @@ class SuperAstrBotApp:
                         sender_id=str(view.sender_id or ""),
                         created_at=moment,
                         source="dialog",
-                        evidence_key=f"dialog:{view.umo}:{int(moment)}",
+                        # 微秒时间戳 + 进程内单调序号：同一秒内连发的消息若只截断到秒，
+                        # 第二条会命中「同一证据已入库」分支，实体计数与边权重被静默吞掉。
+                        evidence_key=(
+                            f"dialog:{view.umo}:{moment:.6f}:{self._next_ingest_seq()}"
+                        ),
                     ),
                     name="tkg-ingest",
                 )
+
+    def _next_ingest_seq(self) -> int:
+        """进程内单调递增的入库序号（只用于消除同一时刻的证据键碰撞）。"""
+        self._ingest_seq = int(getattr(self, "_ingest_seq", 0)) + 1
+        return self._ingest_seq
 
     def _spawn(self, coro: Any, *, name: str) -> None:
         """把旁路协程丢到后台任务域；无任务域时静默跳过（测试环境）。"""
@@ -3647,25 +4902,94 @@ class SuperAstrBotApp:
             return
         if text.startswith(_SKIP_CAPTURE_PREFIXES):
             return
-        if view.is_group and not (self._memory_config and self._memory_config.capture_groups):
+        memory = self._memory_config
+        if view.is_group and not (memory and memory.capture_groups):
             return
-        if view.is_private and not (self._memory_config and self._memory_config.capture_private):
+        if view.is_private and not (memory and memory.capture_private):
+            return
+        if memory and memory.capture_block and self._capture_blocked(view, memory.capture_block):
             return
         self._queue_buffer(view, f"用户({view.display_user})：{truncate(text, 500)}")
+
+    def _record_member_utterance(self, view: EventView) -> None:
+        """把群友原话旁路写入语料表；短句、语气词也保留。
+
+        与记忆缓冲分开的原因：记忆会经过反思/整合改写，语感需要原始标点与语气。
+        这里只负责派发，真正的去重、opt-out、容量控制都在 ``MemberStyleService``。
+        """
+        service = self._member_style_service
+        if service is None or self._scope is None:
+            return
+        coro = service.record_utterance(view)
+
+        async def _task() -> None:
+            try:
+                await coro
+            except Exception as exc:  # noqa: BLE001 - 语料采集失败不影响对话
+                self._debug("群友原话采集失败：%s", safe_detail(exc))
+
+        self._scope.spawn(_task(), name="member-utterance")
+
+    @staticmethod
+    def _capture_blocked(view: EventView, block: tuple[str, ...]) -> bool:
+        """发送者在采集排除名单内（按 ID 精确匹配 / 按昵称关键词包含匹配）。
+
+        排除名单的用途是把其他机器人账号、播报号挡在反思素材之外：它们的输出
+        不是"对话"，进缓冲只会污染记忆（实测：游戏 bot 的「全部存入成功！存入
+        335.85 金币」这类播报占捕获量的近六分之一）。名单每项同时按 ID 与昵称
+        匹配，配置方只需写认识到的那一个标识。
+        """
+        sender_id = str(view.sender_id or "")
+        sender_name = str(view.sender_name or "")
+        for item in block:
+            if not item:
+                continue
+            if sender_id and item == sender_id:
+                return True
+            if sender_name and item in sender_name:
+                return True
+        return False
 
     def _queue_buffer(self, view: EventView, line: str) -> None:
         """把缓冲写入放到后台，避免阻塞对话主链路。
 
         显式传入事件时间戳，保证即使执行顺序有抖动，缓冲顺序仍然正确。
         顺带记录一次身份观测（同一后台任务，不额外增加主链路耗时）。
+
+        双路径去重：同一条消息可能既被全量监听（``on_any_message``）捕获，
+        又被对话链路（``on_llm_request``）捕获，两条路几乎同时到达。这里按
+        「作用域 + 文本」做短 TTL 去重；同文本在 TTL 内的重复发言会被吞掉，
+        属于可接受的代价（换来的是不重复计素材）。
         """
         if self._scope is None or self._memory_service is None:
             return
         scope = self.memory_scope_for(view)
+        moment = time.time()
+        key = f"{scope.key}|{line}"
+        last = self._recent_captures.get(key)
+        if last is not None and moment - last < _CAPTURE_DEDUP_TTL:
+            return
+        self._recent_captures[key] = moment
+        while len(self._recent_captures) > _CAPTURE_DEDUP_MAX:
+            self._recent_captures.pop(next(iter(self._recent_captures)), None)
         identity = MemoryIdentity.from_view(view)
         timestamp = view.timestamp or time.time()
 
         async def _task() -> None:
+            # 时间断层检测：与上一次入站消息隔得够久，就给下一轮 LLM 请求留一条断档便签
+            try:
+                presence_key = f"last_inbound:{scope.key}"
+                prev = await self._state_store.get(presence_key)
+                if prev:
+                    gap = time.time() - float(prev)
+                    if gap >= _HISTORY_GAP_NOTE_SECONDS:
+                        await self._state_store.set(
+                            f"gap_note:{scope.key}",
+                            {"gap_seconds": gap, "prev_ts": float(prev)},
+                        )
+                await self._state_store.set(presence_key, time.time())
+            except Exception as exc:  # noqa: BLE001 - 断层检测失败不影响采集
+                self._debug("时间断层检测异常：%s", safe_detail(exc))
             try:
                 await self._memory_service.buffer_episode(
                     scope, line, now=timestamp, identity=identity
@@ -3731,6 +5055,7 @@ class SuperAstrBotApp:
     # ------------------------------------------------------------------ #
 
     async def _job_maintenance(self) -> None:
+        started = time.time()
         stats: dict[str, Any] = {}
         # MaiBot 增强开启时由它统一承担「风格 + 图谱」的衰减，各域只做容量淘汰，
         # 否则同一份权重会被衰减两次。
@@ -3765,9 +5090,22 @@ class SuperAstrBotApp:
                 self._warn("衰减维护失败：%s", safe_detail(exc))
         if self._tkg_service is not None and self._enabled("latrace.enabled"):
             try:
+                # 边衰减先行（迁移方案 §1.1-A）：旧关系降权/软失效后，增量回填才不会被
+                # 单调累积的历史权重压住
+                stats["tkg_decay"] = await self._tkg_service.decay_edges(
+                    half_life_days=float((self._fusion_settings or {}).get("tkg_half_life_days") or 30.0)
+                )
+            except Exception as exc:  # noqa: BLE001
+                self._warn("TKG 边衰减失败：%s", safe_detail(exc))
+            try:
                 stats["tkg"] = await self._tkg_service.rebuild(limit=300)
             except Exception as exc:  # noqa: BLE001
                 self._warn("时序图谱回填失败：%s", safe_detail(exc))
+        if self._metis_agent is not None and self._enabled("metis.enabled"):
+            try:
+                stats["metis"] = await self._metis_agent.run()
+            except Exception as exc:  # noqa: BLE001
+                self._warn("元认知巡检失败：%s", safe_detail(exc))
         if self._evolution_service is not None and self._db is not None:
             try:
                 keep = int((self._fusion_settings or {}).get("evolution_keep") or 2000)
@@ -3779,6 +5117,13 @@ class SuperAstrBotApp:
             except Exception as exc:  # noqa: BLE001
                 self._warn("演化事件裁剪失败：%s", safe_detail(exc))
         self._info("每日维护完成：%s", stats)
+        self._trace(
+            "job.maintenance",
+            trace_id=f"job:maintenance:{int(started)}",
+            duration_ms=(time.time() - started) * 1000,
+            summary=f"每日维护完成（{len(stats)} 项）",
+            payload=stats,
+        )
 
     async def _job_callback_queue(self) -> None:
         """回访队列投递：取出到期项，经宿主发送；失败退避重试。
@@ -4145,6 +5490,32 @@ class SuperAstrBotApp:
     # 对外状态
     # ------------------------------------------------------------------ #
 
+    def coexist_report(self) -> dict[str, Any]:
+        """列出同样挂 ``on_llm_request`` 的其它插件（只读诊断）。
+
+        多套记忆 / 人设插件同时注入会让提示词线性膨胀，也让行为不可归因。这里把
+        事实摆出来，但不做自动裁决：关掉哪一套应由用户决定。
+        """
+        try:
+            from .harness.astrbot_coexist import describe, llm_request_plugins
+
+            plugins = llm_request_plugins(exclude=str(getattr(self._star, "name", "") or ""))
+            summary = describe(plugins)
+            return {
+                "others": plugins,
+                "count": len(plugins),
+                "summary": summary,
+                "hint": (
+                    f"以下插件同样注入 LLM 上下文，可能与本插件重复：{summary}。"
+                    "如出现提示词过长或记忆互相矛盾，可考虑只保留一套。"
+                )
+                if plugins
+                else "",
+            }
+        except Exception as exc:  # noqa: BLE001  探测失败绝不影响状态输出
+            self._debug("共驻探测失败：%s", safe_detail(exc))
+            return {"others": [], "count": 0, "summary": "", "hint": ""}
+
     def _rerank_status(self) -> dict[str, Any]:
         """重排序能力概览（供命令与面板展示）。"""
         config = self._memory_config
@@ -4159,15 +5530,26 @@ class SuperAstrBotApp:
                 model = gateway.model() if available else ""
             except Exception as exc:  # 状态查询失败不应影响 status
                 self._debug("读取重排序状态失败：%s", safe_detail(exc))
+        enabled = self._enabled("memory.rerank_enabled")
+        state = self._retriever.rerank_note if self._retriever is not None else "未启用"
+        # 「配置里开着」和「真的在用」是两回事：没有可用提供商时检索会静默走本地
+        # 词法重排。这里把落差显式说出来，避免用户以为精排已生效。
+        degraded = ""
+        if enabled and not available:
+            degraded = (
+                "重排序已开启但没有可用的重排序提供商，本次检索走本地词法重排"
+                f"（rerank_fallback={config.rerank_fallback}）"
+            )
         return {
-            "enabled": self._enabled("memory.rerank_enabled"),
+            "enabled": enabled,
             "available": available,
             "model": model,
             "provider_id": config.rerank_provider_id,
             "fallback": config.rerank_fallback,
             "candidates": config.rerank_candidates,
             "weight": config.rerank_weight,
-            "state": self._retriever.rerank_note if self._retriever is not None else "未启用",
+            "state": state,
+            "degraded": degraded,
         }
 
     async def _identity_status(self) -> dict[str, Any]:
@@ -4201,8 +5583,9 @@ class SuperAstrBotApp:
         memory_stats: dict[str, Any] = {}
         if self._memory_service is not None:
             try:
-                # 面板/命令没有具体会话时，用全局视角统计。
-                memory_stats = await self._memory_service.stats(MemoryScope.global_scope())
+                # 跨作用域统计（与面板总览同一口径）。此前用 global 作用域，
+                # /sab status 显式「正式 111 条」而面板显示 302，容易被误判成丢数据。
+                memory_stats = await self._memory_service.stats_all()
             except Exception as exc:
                 memory_stats = {"error": safe_detail(exc)}
 
@@ -4253,6 +5636,11 @@ class SuperAstrBotApp:
                 members = await self._members_service.stats()
             except Exception as exc:  # noqa: BLE001
                 members = {"error": safe_detail(exc)}
+        if self._member_style_service is not None:
+            try:
+                members["style"] = await self._member_style_service.stats()
+            except Exception as exc:  # noqa: BLE001
+                members["style"] = {"error": safe_detail(exc)}
         rerank = self._rerank_status()
         identity = await self._identity_status()
         if umo:
@@ -4293,6 +5681,8 @@ class SuperAstrBotApp:
             "members": members,
             "rerank": rerank,
             "identity": identity,
+            "config_migration": self._config_migration,
+            "coexist": self.coexist_report(),
             "pending_tasks": self._scope.pending_count() if self._scope is not None else 0,
             "database": str(self._db.path) if self._db is not None else "",
             "fts": bool(self._db.fts_available) if self._db is not None else False,
@@ -4317,20 +5707,34 @@ class SuperAstrBotApp:
                 "群聊语义已开启，但当前 AstrBot 缺少 custom_filter/EventMessageType 符号，"
                 "该能力不会生效（其余功能不受影响）。"
             )
+        if self._enabled("memory.capture") and not PASSIVE_CAPTURE_AVAILABLE:
+            self._warn(
+                "全量素材采集已开启，但当前 AstrBot 缺少 CustomFilter 符号，"
+                "采集不会生效（只有被唤醒那一轮的消息会进缓冲）。"
+            )
+        elif self._enabled("memory.capture") and not capture_sink_ready():
+            self._warn(
+                "全量素材采集已开启，但采集回调未装配：请把这条日志与 /sab status 一并反馈。"
+            )
 
     def _info(self, message: str, *args: Any) -> None:
+        self._trace_log("info", message, *args)
         if self._logger is not None:
             self._logger.info(message, *args)
 
     def _warn(self, message: str, *args: Any) -> None:
+        self._trace_log("warn", message, *args)
         if self._logger is not None:
             self._logger.warning(message, *args)
 
     def _error(self, message: str, *args: Any) -> None:
+        self._trace_log("error", message, *args)
         if self._logger is not None:
             self._logger.error(message, *args)
 
     def _debug(self, message: str, *args: Any) -> None:
+        # 镜像先行：trace 档「完全输出」，控制台仍按 debug_log 开关决定是否打印
+        self._trace_log("debug", message, *args)
         if self._logger is None:
             return
         from .spec.capabilities import get_path

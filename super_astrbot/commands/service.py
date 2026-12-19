@@ -9,6 +9,7 @@
 
 from __future__ import annotations
 
+import asyncio
 import time
 from typing import Any, Sequence
 
@@ -26,6 +27,27 @@ from ..spec.entry_types import (
 from ..spec.errors import safe_detail
 from ..spec.scopes import MemoryScope, ScopeType
 from .parser import parse_journal_payload
+
+_COMMAND_TIMEOUT_SECONDS = 30.0
+"""检索类指令的硬超时（秒）。
+
+检索链路已有两层超时，但仍可能出现「取消迟迟不返回」的第三方调用；指令层再兜
+一道，保证用户一定收到一条回复（超时提示），而不是无限等待。
+"""
+
+_TIMEOUT_ACTIONS = frozenset({"search", "why"})
+"""应用指令级超时的动作（只读检索；维护类指令可能合法地跑很久，不在此列）。"""
+
+
+def _consume_task(task: "asyncio.Task[Any]") -> None:
+    """消化被放弃任务的异常，避免 "Task exception was never retrieved" 噪声。"""
+    if task.cancelled():
+        return
+    try:
+        task.exception()
+    except Exception:  # noqa: BLE001
+        pass
+
 
 HELP_TEXT = """Super_AstrBot 指令（别名 /superastrbot，等价于 /sab）：
 /sab status          查看运行状态、框架诊断与能力开关
@@ -46,7 +68,12 @@ HELP_TEXT = """Super_AstrBot 指令（别名 /superastrbot，等价于 /sab）�
 /sab persona [类型]   查看拟人化学习概况；类型可选 style / jargon / affinity
 /sab graph [UMO]     查看记忆知识图谱概况；可选指定会话
 /sab reset confirm   清空当前会话的记忆与缓冲（不可逆）
-/sab reindex         重建检索索引
+/sab reindex         重建检索索引；/sab reindex --vectors 只补缺失向量
+/sab repair          数据库自修复（清理孤儿数据 + 完整性检查）
+/sab tkg-merge <别名> <规范名>  归并时序图谱的同义实体节点
+/sab var set <名> <值> / var list / var del <名>  管理注入模板变量（{{名}}）
+/sab metis           元认知巡检（待审积压 / 孤立节点 / 记忆冲突）
+/sab metis-apply     执行巡检建议（驳回过期待审、剪枝孤立节点）
 /sab quiet [on|off]  暂停/恢复本会话的主动消息（免打扰）
 /sab help            显示本帮助
 
@@ -150,6 +177,8 @@ class CommandService:
                 state = rerank.get("state") or ""
                 provider = rerank.get("provider_id") or "自动选择"
                 lines.append(f"- 重排序：开启（提供商 {provider}／模型 {model}／状态 {state}）")
+                if rerank.get("degraded"):
+                    lines.append(f"  注意：{rerank.get('degraded')}")
 
         graph = data.get("graph") or {}
         if graph:
@@ -178,6 +207,21 @@ class CommandService:
         degraded = data.get("degraded") or []
         for item in degraded:
             lines.append(f"- 未生效：{item.get('capability')}（{item.get('reason')}）")
+
+        migration = data.get("config_migration") or {}
+        for item in migration.get("applied") or []:
+            suffix = "" if migration.get("persisted", True) else "（未落盘，下次启动重试）"
+            lines.append(
+                f"- 配置迁移：{item.get('path')} {item.get('from')}→{item.get('to')}"
+                f"（{item.get('reason')}）{suffix}"
+            )
+
+        coexist = data.get("coexist") or {}
+        if coexist.get("count"):
+            lines.append(
+                f"- 共驻注入：另有 {coexist.get('count')} 个插件同样挂 LLM 请求钩子"
+                f"（{coexist.get('summary')}）"
+            )
 
         budget = data.get("budget") or {}
         if budget:
@@ -351,6 +395,10 @@ class CommandService:
             journal_id = int(str(args[0]).strip().lstrip("#"))
         except (TypeError, ValueError):
             return f"请提供有效的记录编号，例如 /sab edit 12 新的正文\n{usage}"
+        if journal_id <= 0:
+            # 负数 / 0 会被原样送进 update，随后静默返回「记录不存在」，
+            # 看起来像权限或数据问题；这里直接按参数错误处理。
+            return f"记录编号必须是正整数。\n{usage}"
 
         rest = [str(item) for item in args[1:]]
         entry_type: str | None = None
@@ -507,10 +555,23 @@ class CommandService:
             f"对话缓冲 {counts.get('buffered', 0)} 条{extra}。"
         )
 
-    async def reindex(self, view: EventView) -> str:
+    async def reindex(self, view: EventView, arg: str = "") -> str:
         memory = self._app.memory
         if memory is None:
             return self._not_ready()
+        flag = (arg or "").strip().lower()
+        if flag in ("--vectors", "向量"):
+            # 只补缺失向量，不重算已有（迁移方案 §1.5 的手动入口）
+            try:
+                stats = await memory.backfill_vectors()
+            except Exception as exc:
+                return f"向量回填失败：{safe_detail(exc)}"
+            if not stats.get("processed"):
+                return "没有需要回填的记忆（向量覆盖率已达标，或向量路未启用）。"
+            return (
+                f"向量回填完成：补齐 {stats.get('backfilled', 0)} 条"
+                f"（处理 {stats.get('processed', 0)}，跳过 {stats.get('skipped', 0)}）。"
+            )
         try:
             stats = await memory.reindex(self._scope(view))
         except Exception as exc:
@@ -521,6 +582,124 @@ class CommandService:
         )
         note = str(stats.get("note") or "")
         return f"{line}\n{note}" if note else line
+
+    async def repair(self, view: EventView) -> str:
+        """手动触发数据库自修复（孤儿数据清理 + 完整性检查）。"""
+        db = getattr(self._app, "_db", None)
+        if db is None:
+            return self._not_ready()
+        from ..storage.migrations import self_repair
+
+        try:
+            result = await self_repair(db, logger=self._app.logger)
+        except Exception as exc:
+            return f"自修复失败：{safe_detail(exc)}"
+        repaired = (
+            int(result.get("orphan_vectors") or 0)
+            + int(result.get("orphan_tkg_edges") or 0)
+            + int(result.get("orphan_graph_relations") or 0)
+            + int(result.get("orphan_memory_entities") or 0)
+        )
+        return (
+            f"自修复完成：清理孤儿数据 {repaired} 条"
+            f"（向量 {result.get('orphan_vectors', 0)}、TKG 边 {result.get('orphan_tkg_edges', 0)}、"
+            f"图谱关系 {result.get('orphan_graph_relations', 0)}、"
+            f"记忆-实体关联 {result.get('orphan_memory_entities', 0)}），"
+            f"完整性检查：{result.get('integrity', 'unknown')}。"
+        )
+
+    async def tkg_merge(self, view: EventView, args: Sequence[str]) -> str:
+        """归并 TKG 别名节点：/sab tkg-merge <别名> <规范名>。"""
+        tkg = getattr(self._app, "tkg_service", None)
+        if tkg is None:
+            return "时序图谱未启用（需要开启 LATRACE 时序图谱能力）。"
+        if len(args) < 2:
+            return "用法：/sab tkg-merge <别名> <规范名>（例：/sab tkg-merge 碳酸锂 锂盐）"
+        try:
+            result = await tkg.merge_alias_nodes(str(args[0]), str(args[1]))
+        except Exception as exc:
+            return f"归并失败：{safe_detail(exc)}"
+        if not result.get("ok"):
+            return str(result.get("message") or "归并未执行。")
+        return (
+            f"归并完成：「{result.get('src')}」→「{result.get('dst')}」，"
+            f"合并节点 {result.get('merged_nodes', 0)} 个、边 {result.get('moved_edges', 0)} 条。"
+        )
+
+    async def var(self, view: EventView, args: Sequence[str]) -> str:
+        """TVS 变量表：/sab var set <名> <值> | /sab var list | /sab var del <名>。"""
+        table = getattr(self._app, "_variable_table", None)
+        if table is None:
+            return self._not_ready()
+        action = str(args[0]).strip().lower() if args else "list"
+        if action in ("list", "列表"):
+            variables = await table.load()
+            if not variables:
+                return "变量表为空。用 /sab var set <名> <值> 定义变量（模板里用 {{名}} 引用）。"
+            lines = [f"• {key} = {value}" for key, value in sorted(variables.items())]
+            return f"变量表（{len(variables)} 项，模板中以 {{{{名}}}} 引用）：\n" + "\n".join(lines)
+        if action in ("set", "设置"):
+            if len(args) < 3:
+                return "用法：/sab var set <名> <值>"
+            key = str(args[1])
+            value = " ".join(str(item) for item in args[2:])
+            ok = await table.set(key, value)
+            if not ok:
+                return (
+                    "变量名非法：仅允许字母/数字/下划线且不以数字开头"
+                    f"（长度 ≤ {getattr(table, 'MAX_VAR_KEY', 32)}）。"
+                )
+            return f"已设置变量 {key} = {value}（persona 注入模板中以 {{{{{key}}}}} 引用）。"
+        if action in ("del", "delete", "删除", "unset"):
+            if len(args) < 2:
+                return "用法：/sab var del <名>"
+            removed = await table.delete(str(args[1]))
+            return f"已删除变量 {args[1]}。" if removed else f"变量 {args[1]} 不存在。"
+        return "用法：/sab var set <名> <值> | /sab var list | /sab var del <名>"
+
+    async def metis(self, view: EventView) -> str:
+        """查看元认知巡检报告（触发一轮巡检再展示）。"""
+        agent = getattr(self._app, "_metis_agent", None)
+        if agent is None:
+            return "元思考巡检未启用。"
+        try:
+            report = await agent.run()
+        except Exception as exc:
+            return f"巡检失败：{safe_detail(exc)}"
+        try:
+            backlog = report.get("pending_backlog") or {}
+            lines = [
+                "元认知巡检报告：",
+                f"• 待审积压：{backlog.get('count', 0)} 条"
+                f"（陈旧 {backlog.get('stale', 0)} 条，最老 {backlog.get('oldest_days', 0):.1f} 天）",
+                f"• TKG 孤立节点：{len(report.get('isolated_nodes') or [])} 个",
+                f"• 疑似冲突记忆：{len(report.get('conflicts') or [])} 对",
+            ]
+            suggestions = report.get("suggestions") or []
+            if suggestions:
+                lines.append("建议：\n- " + "\n- ".join(str(item) for item in suggestions))
+            else:
+                lines.append("状态良好，无需处理。")
+            return "\n".join(lines)
+        except Exception as exc:  # 巡检已完成，格式化失败不应报成「指令执行失败」
+            return f"巡检报告格式异常：{safe_detail(exc)}"
+
+    async def metis_apply(self, view: EventView) -> str:
+        """执行元认知建议（批量驳回过期待审 + 剪枝孤立节点）。"""
+        agent = getattr(self._app, "_metis_agent", None)
+        if agent is None:
+            return "元思考巡检未启用。"
+        try:
+            result = await agent.apply()
+        except Exception as exc:
+            return f"执行失败：{safe_detail(exc)}"
+        if not result.get("ok"):
+            return str(result.get("message") or "没有可执行的建议。")
+        return (
+            f"已执行：驳回过期待审 {result.get('rejected_reviews', 0)} 条，"
+            f"剪枝孤立节点 {result.get('pruned_nodes', 0)} 个；"
+            f"疑似冲突记忆 {result.get('conflicts_left', 0)} 对待人工复核。"
+        )
 
     async def quiet(self, view: EventView, arg: str) -> str:
         """暂停/恢复当前会话的主动消息（免打扰）。"""
@@ -678,8 +857,8 @@ class CommandService:
 
         所有分支都在此兜底异常，保证命令永远不会把异常抛回框架。
         """
-        if self.admin_only() and not view.is_admin and action not in {"help", "status"}:
-            return self._permission_error()
+        # 权限判定放到 handler 查找之后：否则打错子命令会收到「仅管理员可用」，
+        # 真正的问题（拼写错误）被掩盖。
 
         handlers = {
             "help": lambda: self.help_text(),
@@ -697,7 +876,12 @@ class CommandService:
             "approve": lambda: self.review_approve(view, args[0] if args else ""),
             "reject": lambda: self.review_reject(view, args[0] if args else ""),
             "reset": lambda: self.reset(view, args[0] if args else ""),
-            "reindex": lambda: self.reindex(view),
+            "reindex": lambda: self.reindex(view, args[0] if args else ""),
+            "repair": lambda: self.repair(view),
+            "tkg-merge": lambda: self.tkg_merge(view, args),
+            "var": lambda: self.var(view, args),
+            "metis": lambda: self.metis(view),
+            "metis-apply": lambda: self.metis_apply(view),
             "quiet": lambda: self.quiet(view, args[0] if args else ""),
             "persona": lambda: self.persona(view, args[0] if args else ""),
             "graph": lambda: self.graph(view, args[0] if args else ""),
@@ -705,7 +889,25 @@ class CommandService:
         handler = handlers.get(action)
         if handler is None:
             return f"未知子指令：{action}\n\n{HELP_TEXT}"
+        if self.admin_only() and not view.is_admin and action not in {"help", "status"}:
+            return self._permission_error()
         try:
+            if action in _TIMEOUT_ACTIONS:
+                return await self._run_bounded(handler(), _COMMAND_TIMEOUT_SECONDS)
             return await handler()
         except Exception as exc:  # 命令层必须兜底
             return f"指令执行失败：{safe_detail(exc)}"
+
+    async def _run_bounded(self, coro: Any, timeout: float) -> str:
+        """带硬超时地执行一个指令协程。
+
+        到点后取消并**不再等待**（``asyncio.wait`` 而非 ``wait_for``），避免第三方
+        调用不响应取消时把整条指令拖到无回复。
+        """
+        task = asyncio.ensure_future(coro)
+        done, pending = await asyncio.wait({task}, timeout=timeout)
+        if pending:
+            task.cancel()
+            task.add_done_callback(_consume_task)
+            return f"指令执行超时（>{timeout:.0f}s），本次已取消，请稍后重试。"
+        return task.result()

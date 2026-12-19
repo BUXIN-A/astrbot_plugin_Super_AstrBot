@@ -30,3 +30,9 @@ class MemoryStateStore:
 
     async def set(self, key: str, value: Any) -> None:
         self._data[key] = value
+
+    async def keys(self, prefix: str = "") -> list[str]:
+        """按前缀列出键（SQLite 实现同款接口；Flow 跨端续接依赖它）。"""
+        if prefix:
+            return [key for key in self._data if key.startswith(prefix)]
+        return list(self._data)

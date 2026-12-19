@@ -412,11 +412,10 @@ def test_bridge_page_columns_and_type_options() -> None:
     block = js.split("function journalColumns()", 1)[1].split("function paintJournalsTable()", 1)[0]
     order = re.findall(r'title: t\("([^"]+)"\)', block)
     assert order == [
-        "journals.titleField",
-        "journals.content",
+        "journals.record",
         "journals.type",
-        "journals.tags",
-        "journals.emotion",
+        "journals.tagsColumn",
+        "journals.emotionColumn",
         "journals.createdAt",
         "table.actions",
     ], f"现实桥列表列顺序不符：{order}"

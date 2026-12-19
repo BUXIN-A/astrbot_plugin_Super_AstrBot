@@ -39,6 +39,9 @@ _CONFIDENCE_DETERMINISTIC = 0.35
 _CONFIDENCE_LLM = 0.7
 _DIRECT_WEIGHT = 1.0
 
+_CO_EXPAND_NEIGHBORS = 4
+"""共现扩散（二跳）最多逐个扩展的强邻居数：保证检索成本有界。"""
+
 
 @dataclass
 class GraphOutcome:
@@ -96,24 +99,29 @@ class GraphService:
             return GraphOutcome(reason="记忆内容为空")
         at = time.time() if now is None else now
 
-        try:
-            await self._entities.unlink_memory(memory_id)
-        except Exception as exc:  # 清理失败不阻断重建
-            self._debug("清理图谱旧链接失败：%s", safe_detail(exc))
-
+        # 顺序很重要：先抽取、判定有产出，再动旧链接。旧实现是「先 unlink 再抽取」，
+        # 抽取失败或空产出时直接 return——该记忆的图谱链接已被删除且不会恢复。
         entities, relations, source = await self._extract(text)
         if not entities:
             return GraphOutcome(reason="未抽取到实体")
 
         try:
-            entity_count, relation_count = await self._apply(
-                scope,
-                memory_id,
-                entities,
-                relations,
-                source=source,
-                at=at,
-            )
+            # unlink + 全部 upsert 放进同一事务：中途失败整体回滚，旧链接仍然有效，
+            # 不会留下「实体已建 + 链接已挂 + 关系缺失」的半成品图。
+            async with self._entities.database.transaction() as tx:
+                try:
+                    await self._entities.unlink_memory(memory_id, tx=tx)
+                except Exception as exc:  # 清理失败不阻断重建（旧链接保留比全丢好）
+                    self._debug("清理图谱旧链接失败：%s", safe_detail(exc))
+                entity_count, relation_count = await self._apply(
+                    scope,
+                    memory_id,
+                    entities,
+                    relations,
+                    source=source,
+                    at=at,
+                    tx=tx,
+                )
         except Exception as exc:  # 单条记忆失败不影响其它记忆
             self._warn("图谱落地失败（memory=%s）：%s", memory_id, safe_detail(exc))
             return GraphOutcome(reason="图谱写入失败")
@@ -210,6 +218,7 @@ class GraphService:
         *,
         source: str,
         at: float,
+        tx: Any | None = None,
     ) -> tuple[int, int]:
         confidence = _CONFIDENCE_LLM if source == SOURCE_LLM else _CONFIDENCE_DETERMINISTIC
         id_by_name: dict[str, int] = {}
@@ -228,6 +237,7 @@ class GraphService:
                 source=source,
                 confidence=confidence,
                 at=at,
+                tx=tx,
             )
             if entity_id <= 0:
                 continue
@@ -235,15 +245,15 @@ class GraphService:
             entity_ids.append(entity_id)
 
         if entity_ids:
-            await self._entities.link_memory(memory_id, entity_ids, at=at)
+            await self._entities.link_memory(memory_id, entity_ids, at=at, tx=tx)
 
         stored = 0
         for subject, predicate, object_ in relations:
             src = await self._ensure_entity(
-                scope, id_by_name, subject, source=source, confidence=confidence, at=at
+                scope, id_by_name, subject, source=source, confidence=confidence, at=at, tx=tx
             )
             dst = await self._ensure_entity(
-                scope, id_by_name, object_, source=source, confidence=confidence, at=at
+                scope, id_by_name, object_, source=source, confidence=confidence, at=at, tx=tx
             )
             if src <= 0 or dst <= 0 or src == dst:
                 continue
@@ -256,6 +266,7 @@ class GraphService:
                 source=source,
                 confidence=confidence,
                 at=at,
+                tx=tx,
             )
             stored += 1
         return len(entity_ids), stored
@@ -269,6 +280,7 @@ class GraphService:
         source: str,
         confidence: float,
         at: float,
+        tx: Any | None = None,
     ) -> int:
         canonical = canonicalize(name)
         if not canonical:
@@ -285,6 +297,7 @@ class GraphService:
             source=source,
             confidence=confidence,
             at=at,
+            tx=tx,
         )
         if entity_id > 0:
             cache[canonical] = entity_id
@@ -300,8 +313,18 @@ class GraphService:
         query: str,
         *,
         limit: int,
-    ) -> list[tuple[int, float]]:
-        """按查询词做一跳（可选两跳）实体扩展，返回 ``(memory_id, weight)``。"""
+    ) -> list[tuple[int, float, str]]:
+        """按查询词做一跳（可选两跳）实体扩展，返回 ``(memory_id, weight, via)``。
+
+        ``via`` 是命中路径上的实体名（直接命中为查询命中的实体；二跳为邻居实体），
+        供 ``/sab why`` 展示「经哪个实体召回」。
+
+        RiverMemo「扩张」阶段（迁移方案 §1.4）：二跳不再把邻居一视同仁，而是按
+        邻居边的**共现权重**（``upsert_relation`` 随共现次数累加的 ``weight``）取
+        最强的前几个邻居分别扩展，权重按 ``邻居共现权重 / 峰值`` 归一——共同出现
+        越频繁的邻居，其关联记忆在扩展结果里越靠前。邻居数有界
+        （``_CO_EXPAND_NEIGHBORS``），检索成本可控。
+        """
         if not self._config.enabled or limit <= 0:
             return []
         names = [name for name in (canonicalize(token) for token in tokenize(query)) if name]
@@ -314,17 +337,37 @@ class GraphService:
             self._debug("图谱实体检索失败：%s", safe_detail(exc))
             return []
         entity_ids = [int(row.get("id") or 0) for row in hits]
+        names_by_id = {
+            int(row.get("id") or 0): str(row.get("name") or row.get("canonical_name") or "")
+            for row in hits
+        }
         entity_ids = [entity_id for entity_id in entity_ids if entity_id > 0]
         if not entity_ids:
             return []
 
         scores: dict[int, float] = {}
+        via: dict[int, str] = {}
+
+        def _record(memory_id: int, value: float, entity_name: str) -> None:
+            if value <= scores.get(memory_id, 0.0):
+                return
+            scores[memory_id] = value
+            if entity_name:
+                via[memory_id] = entity_name
+
         try:
             direct = await self._entities.memories_for_entities(scopes, entity_ids, limit=limit)
         except Exception as exc:
             self._debug("图谱直接命中查询失败：%s", safe_detail(exc))
             direct = []
-        _accumulate(scores, direct, factor=_DIRECT_WEIGHT)
+        direct_via: dict[int, str] = {}
+        for row in direct:
+            memory_id = int(row.get("memory_id") or 0)
+            name = _matched_entity_name(row.get("entity_ids"), names_by_id)
+            if memory_id and name and memory_id not in direct_via:
+                direct_via[memory_id] = name
+        for memory_id, value in _accumulate_pairs(direct, factor=_DIRECT_WEIGHT):
+            _record(memory_id, value, direct_via.get(memory_id, ""))
 
         if self._config.expansion_hops >= 2:
             try:
@@ -334,20 +377,40 @@ class GraphService:
             except Exception as exc:
                 self._debug("图谱邻居查询失败：%s", safe_detail(exc))
                 neighbors = []
-            neighbor_ids = [int(row.get("entity_id") or 0) for row in neighbors]
-            neighbor_ids = [entity_id for entity_id in neighbor_ids if entity_id > 0]
-            if neighbor_ids:
+            peak_weight = max((float(row.get("weight") or 0.0) for row in neighbors), default=0.0)
+            # 同一邻居可能经多条边命中：先按权重排序去重，避免重复占用扩展名额。
+            seen_neighbors: set[int] = set()
+            ranked: list[dict[str, Any]] = []
+            for row in sorted(
+                neighbors, key=lambda item: float(item.get("weight") or 0.0), reverse=True
+            ):
+                neighbor_id = int(row.get("entity_id") or 0)
+                if neighbor_id <= 0 or neighbor_id in entity_ids or neighbor_id in seen_neighbors:
+                    continue
+                seen_neighbors.add(neighbor_id)
+                ranked.append(row)
+            for row in ranked[:_CO_EXPAND_NEIGHBORS]:
+                neighbor_id = int(row["entity_id"])
+                weight_ratio = (
+                    float(row.get("weight") or 0.0) / peak_weight if peak_weight > 0 else 1.0
+                )
+                factor = self._config.second_hop_weight * max(0.2, weight_ratio)
                 try:
-                    expanded = await self._entities.memories_for_entities(
-                        scopes, neighbor_ids, limit=limit
+                    rows = await self._entities.memories_for_entities(
+                        scopes, [neighbor_id], limit=max(2, limit // 2)
                     )
                 except Exception as exc:
-                    self._debug("图谱二跳命中查询失败：%s", safe_detail(exc))
-                    expanded = []
-                _accumulate(scores, expanded, factor=self._config.second_hop_weight)
+                    self._debug("图谱共现扩散查询失败：%s", safe_detail(exc))
+                    continue
+                via_name = str(row.get("entity_name") or "") or names_by_id.get(neighbor_id, "")
+                for memory_id, value in _accumulate_pairs(rows, factor=factor):
+                    _record(memory_id, value, via_name)
 
         ordered = sorted(scores.items(), key=lambda item: item[1], reverse=True)[:limit]
-        return [(memory_id, round(weight, 6)) for memory_id, weight in ordered]
+        return [
+            (memory_id, round(weight, 6), via.get(memory_id, ""))
+            for memory_id, weight in ordered
+        ]
 
     async def related(
         self, scope: MemoryScope, memory_id: int, *, limit: int = 20
@@ -524,17 +587,42 @@ def _merge_candidates(
     return entities, relations
 
 
-def _accumulate(scores: dict[int, float], rows: Sequence[dict[str, Any]], *, factor: float) -> None:
-    """把 ``memories_for_entities`` 的结果按命中数归一化后合并进打分表（取最大）。"""
-    if not rows:
-        return
-    peak = max((int(row.get("hits") or 0) for row in rows), default=0) or 1
-    for row in rows:
-        memory_id = int(row.get("memory_id") or 0)
-        if memory_id <= 0:
+def _matched_entity_name(raw_ids: Any, names_by_id: dict[int, str]) -> str:
+    """从 ``memories_for_entities`` 返回的命中实体列表里取第一个可读名称。
+
+    之前统一标成「查询命中的第一个实体」，一条记忆同时命中多个实体时
+    ``/sab why`` 的 via 会指向错误来源。
+    """
+    for part in str(raw_ids or "").split(","):
+        try:
+            entity_id = int(part)
+        except ValueError:
             continue
-        value = factor * (int(row.get("hits") or 0) / peak)
-        scores[memory_id] = max(scores.get(memory_id, 0.0), value)
+        name = names_by_id.get(entity_id)
+        if name:
+            return name
+    return ""
+
+
+def _accumulate_pairs(
+    rows: Sequence[dict[str, Any]], *, factor: float
+) -> list[tuple[int, float]]:
+    """把 ``memories_for_entities`` 的结果按命中数归一化后产出 ``(memory_id, 权重)``。
+
+    与旧的 ``_accumulate``（打分表取 max）语义一致，只是把「记录到哪张表」
+    交给调用方——图扩展需要同时记 via 实体名，纯返回值更方便组合。
+    """
+    if not rows:
+        return []
+    peak = max((int(row.get("hits") or 0) for row in rows), default=0) or 1
+    return [
+        (
+            int(row.get("memory_id") or 0),
+            factor * (int(row.get("hits") or 0) / peak),
+        )
+        for row in rows
+        if int(row.get("memory_id") or 0) > 0
+    ]
 
 
 __all__ = ["GraphService", "GraphOutcome", "SOURCE_DETERMINISTIC", "SOURCE_LLM"]

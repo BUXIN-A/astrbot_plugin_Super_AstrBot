@@ -6,5 +6,6 @@
 
 from .config import MembersConfig
 from .service import MembersService
+from .style_service import MemberStyleService
 
-__all__ = ["MembersConfig", "MembersService"]
+__all__ = ["MembersConfig", "MembersService", "MemberStyleService"]

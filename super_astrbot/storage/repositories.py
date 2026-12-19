@@ -102,6 +102,29 @@ def _journal_type_filter(entry_type: str) -> tuple[str, list[Any]]:
 # --------------------------------------------------------------------------- #
 
 
+_MEMORY_TIER_WHERE: dict[str, str] = {
+    # 与 memory/tiers.py 的 classify() 同一口径（只读规则）：
+    # archived/forgotten → archive；importance>=0.75 或访问>=3 → core；
+    # importance<0.35 → archive；稳定类型且置信/重要度达标 → core；其余 recall。
+    "core": (
+        "(status NOT IN ('archived','forgotten') AND (COALESCE(importance, 0) >= 0.75"
+        " OR COALESCE(access_count, 0) >= 3 OR (kind IN ('preference','insight')"
+        " AND COALESCE(confidence, 0) >= 0.8 AND COALESCE(importance, 0) >= 0.6)))"
+    ),
+    "archive": (
+        "(status IN ('archived','forgotten') OR (status NOT IN ('archived','forgotten')"
+        " AND COALESCE(importance, 0) < 0.35))"
+    ),
+    "recall": (
+        "(status NOT IN ('archived','forgotten') AND COALESCE(importance, 0) < 0.75"
+        " AND COALESCE(access_count, 0) < 3 AND NOT (kind IN ('preference','insight')"
+        " AND COALESCE(confidence, 0) >= 0.8 AND COALESCE(importance, 0) >= 0.6)"
+        " AND COALESCE(importance, 0) >= 0.35)"
+    ),
+}
+"""层级筛选的 SQL 条件（与面板 ``classify`` 同口径，避免前后端两套规则漂移）。"""
+
+
 class MemoryRepository:
     """``memories`` 表访问。"""
 
@@ -127,12 +150,13 @@ class MemoryRepository:
         updated_at: float | None = None,
         last_access_at: float | None = None,
         access_count: int | None = None,
+        event_time: float | None = None,
     ) -> int:
         cursor = await self._db.execute(
             "INSERT INTO memories(scope_type, scope_id, kind, content, importance, confidence,"
             " source, tags, created_at, updated_at, last_access_at, access_count, status,"
-            " sender_id, sender_name, origin_umo)"
-            " VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
+            " sender_id, sender_name, origin_umo, event_time)"
+            " VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
             (
                 scope_type,
                 scope_id,
@@ -150,6 +174,7 @@ class MemoryRepository:
                 sender_id,
                 sender_name,
                 origin_umo,
+                created_at if event_time is None else float(event_time),
             ),
         )
         return int(cursor.lastrowid)
@@ -177,6 +202,7 @@ class MemoryRepository:
             "confidence",
             "source",
             "status",
+            "tags",
             "updated_at",
             "last_access_at",
             "access_count",
@@ -186,6 +212,8 @@ class MemoryRepository:
         for key, value in fields.items():
             if key not in allowed:
                 continue
+            if key == "tags" and not isinstance(value, str):
+                value = json.dumps(list(value or []), ensure_ascii=False)
             assignments.append(f"{key}=?")
             params.append(value)
         if not assignments:
@@ -289,6 +317,21 @@ class MemoryRepository:
         )
         return int(result.rowcount or 0)
 
+    async def purge_archived_capture(self, *, before: float) -> int:
+        """删除保留期之外的「已消费对话流水」。
+
+        为什么需要：``consume_buffer`` 只是把 capture 行改成 archived，全库没有
+        任何一处删除它们——实测 1855 行记忆里 1200 行是已消费的流水墓碑，
+        占行数 67%、正文却只有 35 字/条。这类行不参与检索、不建索引，
+        留着只是把表撑大。只动 ``source='capture'``，事实与叙事一概不碰。
+        """
+        result = await self._db.execute(
+            "DELETE FROM memories WHERE source='capture'"
+            " AND status IN ('archived','forgotten') AND created_at<?",
+            (float(before),),
+        )
+        return int(result.rowcount or 0)
+
     async def all_scopes(self, *, status: str = "active") -> list[tuple[str, str]]:
         """列出存在数据的作用域，供维护任务遍历。"""
         rows = await self._db.query(
@@ -320,12 +363,17 @@ class MemoryRepository:
         """整合候选：active、重要度低、足够旧；按作用域+时间排序，便于顺序分组。
 
         排除 journal（周记有独立生命周期）与已整合产物（按 source 排除，避免反复吞并）。
+        排除反思叙事（kind='episode' AND source='reflection'）：叙事是「一条生长中的
+        生命线」，只能由反思续写/压缩，被整合器当素材折叠掉就等于把记忆的年轮抹了
+        ——实测叙事初始重要度 0.6，按 0.02/天衰减约 9 天就跌破 0.5 成为候选，
+        随后被总结成 insight、原叙事归档，于是又得从零重开一条。
         字面量与 ``memory.models`` 的常量对应（storage 不反向依赖 memory）。
         """
         rows = await self._db.query(
             "SELECT * FROM memories "
             "WHERE status = 'active' AND importance <= ? AND created_at <= ? "
             "AND kind != 'journal' AND source != 'consolidation' "
+            "AND NOT (kind = 'episode' AND source = 'reflection') "
             "ORDER BY scope_type ASC, scope_id ASC, created_at ASC "
             "LIMIT ?",
             (float(max_importance), float(created_before), int(limit)),
@@ -467,15 +515,19 @@ class MemoryRepository:
             return stats
 
         if to == "user_else_archive":
-            cursor = await self._db.execute(
-                f"UPDATE memories SET scope_type='user', scope_id=sender_id{attributed_sql}", params
-            )
-            stats["moved"] = int(cursor.rowcount or 0)
+            # 两条 UPDATE 必须同事务：第二条失败时若第一条已提交，会留下
+            # 「一部分已归属 user、另一部分仍是旧作用域」的半迁移状态。
             rest_sql = f"{where} AND sender_id=''" if where else " WHERE sender_id=''"
-            cursor = await self._db.execute(
-                f"UPDATE memories SET status='archived'{rest_sql}", params
-            )
-            stats["archived"] = int(cursor.rowcount or 0)
+            async with self._db.transaction() as tx:
+                moved = await tx.execute(
+                    f"UPDATE memories SET scope_type='user', scope_id=sender_id{attributed_sql}",
+                    params,
+                )
+                archived = await tx.execute(
+                    f"UPDATE memories SET status='archived'{rest_sql}", params
+                )
+            stats["moved"] = int(moved.rowcount or 0)
+            stats["archived"] = int(archived.rowcount or 0)
             return stats
 
         raise ValueError(f"不支持的作用域迁移目标：{to}")
@@ -557,12 +609,16 @@ class MemoryRepository:
         exclude_status: str = "",
         kind: str = "",
         source: str = "",
+        sender_id: str = "",
+        tier: str = "",
         sort: str = DEFAULT_MEMORY_SORT,
     ) -> list[dict[str, Any]]:
-        """跨作用域分页（面板总览用），支持按状态/类型/来源/关键词过滤与排序。
+        """跨作用域分页（面板总览用），支持按状态/类型/来源/发送者/层级/关键词过滤与排序。
 
         ``status`` 为空表示不过滤状态；``exclude_status`` 用于反向排除
         （面板「全部」用它排除对话缓冲，避免原始聊天碎片混进记忆列表）。
+        ``tier`` 在 SQL 层过滤（``core`` / ``recall`` / ``archive``）——放在前端
+        过滤只能过滤「本批最多 100 条」，翻页时会静默漏数据。
         """
         clauses: list[str] = []
         params: list[Any] = []
@@ -578,6 +634,12 @@ class MemoryRepository:
         if source:
             clauses.append("source=?")
             params.append(source)
+        if sender_id:
+            clauses.append("sender_id=?")
+            params.append(sender_id)
+        tier_clause = _MEMORY_TIER_WHERE.get(str(tier or "").strip().lower(), "")
+        if tier_clause:
+            clauses.append(tier_clause)
         if keyword:
             clauses.append("content LIKE ? ESCAPE '\\'")
             params.append(_like_pattern(keyword))
@@ -597,6 +659,8 @@ class MemoryRepository:
         kind: str = "",
         source: str = "",
         keyword: str = "",
+        sender_id: str = "",
+        tier: str = "",
     ) -> int:
         """与 ``list_all_page`` 同条件的总数（面板分页需要）。``status`` 为空表示不过滤。"""
         clauses: list[str] = []
@@ -613,6 +677,12 @@ class MemoryRepository:
         if source:
             clauses.append("source=?")
             params.append(source)
+        if sender_id:
+            clauses.append("sender_id=?")
+            params.append(sender_id)
+        tier_clause = _MEMORY_TIER_WHERE.get(str(tier or "").strip().lower(), "")
+        if tier_clause:
+            clauses.append(tier_clause)
         if keyword:
             clauses.append("content LIKE ? ESCAPE '\\'")
             params.append(_like_pattern(keyword))
@@ -1646,6 +1716,15 @@ class AffinityRepository:
         cursor = await self._db.execute(f"DELETE FROM affinity_state WHERE ({where})", params)
         return int(getattr(cursor, "rowcount", 0) or 0)
 
+    async def clear_user_scopes(self) -> int:
+        """清空全部按人（user 作用域）累积的好感度。
+
+        好感度自改为按人存储后，行不再归属任何会话作用域；``clear_scopes``
+        的作用域并集覆盖不到它们，``/sab reset`` 这类显式清空需要单独调用本方法。
+        """
+        cursor = await self._db.execute("DELETE FROM affinity_state WHERE scope_type='user'")
+        return int(getattr(cursor, "rowcount", 0) or 0)
+
     async def count_all(self) -> int:
         return int(await self._db.scalar("SELECT COUNT(*) FROM affinity_state", default=0))
 
@@ -1666,6 +1745,11 @@ class GraphRepository:
     def __init__(self, db: Database) -> None:
         self._db = db
 
+    @property
+    def database(self) -> Database:
+        """底层数据库（服务层开事务用；仓储自身不持有事务边界）。"""
+        return self._db
+
     # ---------------- 实体 ----------------
 
     async def upsert_entity(
@@ -1679,9 +1763,14 @@ class GraphRepository:
         source: str,
         confidence: float,
         at: float,
+        tx: Any | None = None,
     ) -> int:
-        """写入或强化一个实体，返回其 ID。"""
-        await self._db.execute(
+        """写入或强化一个实体，返回其 ID。
+
+        ``tx`` 非空时全部语句在调用方事务内执行，让「建图」成为整体原子操作。
+        """
+        db = tx if tx is not None else self._db
+        await db.execute(
             "INSERT INTO graph_entities(scope_type, scope_id, name, canonical_name, entity_type,"
             " weight, confidence, evidence, source, created_at, updated_at, status)"
             " VALUES (?,?,?,?,?, 1.0, ?, 1, ?, ?, ?, 'active')"
@@ -1694,7 +1783,7 @@ class GraphRepository:
             " name=excluded.name, updated_at=excluded.updated_at, status='active'",
             (scope_type, scope_id, name, canonical_name, entity_type, confidence, source, at, at),
         )
-        found = await self._db.scalar(
+        found = await db.scalar(
             "SELECT id FROM graph_entities WHERE scope_type=? AND scope_id=? AND canonical_name=?",
             (scope_type, scope_id, canonical_name),
             default=0,
@@ -1712,8 +1801,10 @@ class GraphRepository:
         source: str,
         confidence: float,
         at: float,
+        tx: Any | None = None,
     ) -> None:
-        await self._db.execute(
+        db = tx if tx is not None else self._db
+        await db.execute(
             "INSERT INTO graph_relations(scope_type, scope_id, src_entity_id, dst_entity_id,"
             " relation, weight, confidence, evidence, source, created_at, updated_at, status)"
             " VALUES (?,?,?,?,?, 1.0, ?, 1, ?, ?, ?, 'active')"
@@ -1735,21 +1826,23 @@ class GraphRepository:
             ),
         )
 
-    async def link_memory(self, memory_id: int, entity_ids: Sequence[int], *, at: float) -> None:
+    async def link_memory(
+        self, memory_id: int, entity_ids: Sequence[int], *, at: float, tx: Any | None = None
+    ) -> None:
         """把记忆挂到实体上（同键只保留一次）。"""
         if not entity_ids:
             return
-        await self._db.executemany(
+        db = tx if tx is not None else self._db
+        await db.executemany(
             "INSERT INTO memory_entities(memory_id, entity_id, weight, created_at)"
             " VALUES (?,?,1.0,?) ON CONFLICT(memory_id, entity_id) DO NOTHING",
             [(memory_id, entity_id, at) for entity_id in entity_ids if entity_id > 0],
         )
 
-    async def unlink_memory(self, memory_id: int) -> int:
+    async def unlink_memory(self, memory_id: int, *, tx: Any | None = None) -> int:
         """解除某条记忆与实体的全部关联（保留实体本身，交由剪枝回收）。"""
-        cursor = await self._db.execute(
-            "DELETE FROM memory_entities WHERE memory_id=?", (memory_id,)
-        )
+        db = tx if tx is not None else self._db
+        cursor = await db.execute("DELETE FROM memory_entities WHERE memory_id=?", (memory_id,))
         return int(getattr(cursor, "rowcount", 0) or 0)
 
     async def entity_id(self, scope_type: str, scope_id: str, canonical_name: str) -> int | None:
@@ -1791,17 +1884,30 @@ class GraphRepository:
     async def related_entities(
         self, scopes: Sequence[MemoryScope], entity_ids: Sequence[int], *, limit: int = 40
     ) -> list[dict[str, Any]]:
-        """取这些实体的一跳邻居（含边权，用于检索扩展与可视化）。"""
+        """取这些实体的一跳邻居（含边权，用于检索扩展与可视化）。
+
+        边是有向的（确定性抽取产出相邻对、模型三元组天然有向），但「相关」本身
+        是无向的：命中实体只作为某条边的 ``dst`` 时，其前驱同样应该参与扩展，
+        否则那条边对应的记忆永远召不回。因此这里同时查两端，并统一把**另一端**
+        作为 ``entity_id`` 返回。
+        """
         if not entity_ids:
             return []
         where, params = _scope_where(scopes, alias="r")
         marks = ",".join("?" for _ in entity_ids)
+        other_end = (
+            "CASE WHEN r.src_entity_id IN ({marks}) THEN r.dst_entity_id"
+            " ELSE r.src_entity_id END"
+        ).format(marks=marks)
         rows = await self._db.query(
-            "SELECT r.dst_entity_id AS entity_id, r.relation, r.weight, r.confidence"
+            f"SELECT {other_end} AS entity_id,"
+            f" (SELECT e.name FROM graph_entities e WHERE e.id = {other_end}) AS entity_name,"
+            " r.relation, r.weight, r.confidence"
             " FROM graph_relations r"
             f" WHERE r.status='active' AND ({where})"
-            f" AND r.src_entity_id IN ({marks}) ORDER BY r.weight DESC LIMIT ?",
-            [*params, *entity_ids, limit],
+            f" AND (r.src_entity_id IN ({marks}) OR r.dst_entity_id IN ({marks}))"
+            " ORDER BY r.weight DESC LIMIT ?",
+            [*entity_ids, *entity_ids, *params, *entity_ids, *entity_ids, limit],
         )
         return [row_to_dict(row) for row in rows]
 
@@ -1812,13 +1918,18 @@ class GraphRepository:
         *,
         limit: int = 50,
     ) -> list[dict[str, Any]]:
-        """按实体取关联的正式记忆（图谱路的候选来源）。"""
+        """按实体取关联的正式记忆（图谱路的候选来源）。
+
+        额外返回 ``entity_ids``（逗号分隔的命中实体）供调用方标注 ``via``——
+        之前统一标成第一个实体，会让 ``/sab why`` 的证据链失真。
+        """
         if not entity_ids:
             return []
         where, params = _scope_where(scopes, alias="m")
         marks = ",".join("?" for _ in entity_ids)
         rows = await self._db.query(
-            "SELECT m.id AS memory_id, COUNT(me.entity_id) AS hits, MAX(me.weight) AS weight"
+            "SELECT m.id AS memory_id, COUNT(me.entity_id) AS hits, MAX(me.weight) AS weight,"
+            " GROUP_CONCAT(me.entity_id) AS entity_ids"
             " FROM memory_entities me JOIN memories m ON m.id = me.memory_id"
             f" WHERE m.status='active' AND ({where}) AND me.entity_id IN ({marks})"
             " GROUP BY m.id ORDER BY hits DESC, weight DESC LIMIT ?",
@@ -2001,14 +2112,17 @@ class GraphRepository:
                 "matched_entities": matched_entities,
                 "matched_relations": matched_relations,
             }
-        entities = await self._db.execute(
-            "UPDATE graph_entities SET scope_type=?, scope_id=? WHERE scope_type=?",
-            (to_scope_type, to_scope_id, scope_type),
-        )
-        relations = await self._db.execute(
-            "UPDATE graph_relations SET scope_type=?, scope_id=? WHERE scope_type=?",
-            (to_scope_type, to_scope_id, scope_type),
-        )
+        # 实体与关系必须整体迁移：只改一半会让实体在新作用域、关系留在旧作用域，
+        # 按作用域过滤的图查询于是整体失联（节点在、边不在）。
+        async with self._db.transaction() as tx:
+            entities = await tx.execute(
+                "UPDATE graph_entities SET scope_type=?, scope_id=? WHERE scope_type=?",
+                (to_scope_type, to_scope_id, scope_type),
+            )
+            relations = await tx.execute(
+                "UPDATE graph_relations SET scope_type=?, scope_id=? WHERE scope_type=?",
+                (to_scope_type, to_scope_id, scope_type),
+            )
         return {
             "entities": int(getattr(entities, "rowcount", 0) or 0),
             "relations": int(getattr(relations, "rowcount", 0) or 0),
@@ -2052,29 +2166,35 @@ class MetricSeriesRepository:
         self._db = db
 
     async def bump_many(self, rows: Sequence[Mapping[str, Any]]) -> None:
-        """批量累加写入（同一小时桶内 UPSERT 累加，避免写放大）。"""
+        """批量累加写入（同一小时桶内 UPSERT 累加，避免写放大）。
+
+        整批放进一个事务：autocommit 下 ``executemany`` 逐行提交，中途失败会留下
+        「写了一半」的批次，而监控层在失败时会把整批回填内存桶重试——非原子写
+        会导致已写入的行被重复累加。
+        """
         if not rows:
             return
-        await self._db.executemany(
-            "INSERT INTO metric_series(bucket_ts, metric, scope_type, scope_id, count, total,"
-            " last_value) VALUES (?,?,?,?,?,?,?)"
-            " ON CONFLICT(bucket_ts, metric, scope_type, scope_id) DO UPDATE SET"
-            " count=metric_series.count + excluded.count,"
-            " total=metric_series.total + excluded.total,"
-            " last_value=excluded.last_value",
-            [
-                (
-                    int(row["bucket_ts"]),
-                    str(row["metric"]),
-                    str(row.get("scope_type") or ""),
-                    str(row.get("scope_id") or ""),
-                    int(row.get("count") or 0),
-                    float(row.get("total") or 0.0),
-                    float(row.get("last_value") or 0.0),
-                )
-                for row in rows
-            ],
-        )
+        async with self._db.transaction() as tx:
+            await tx.executemany(
+                "INSERT INTO metric_series(bucket_ts, metric, scope_type, scope_id, count, total,"
+                " last_value) VALUES (?,?,?,?,?,?,?)"
+                " ON CONFLICT(bucket_ts, metric, scope_type, scope_id) DO UPDATE SET"
+                " count=metric_series.count + excluded.count,"
+                " total=metric_series.total + excluded.total,"
+                " last_value=excluded.last_value",
+                [
+                    (
+                        int(row["bucket_ts"]),
+                        str(row["metric"]),
+                        str(row.get("scope_type") or ""),
+                        str(row.get("scope_id") or ""),
+                        int(row.get("count") or 0),
+                        float(row.get("total") or 0.0),
+                        float(row.get("last_value") or 0.0),
+                    )
+                    for row in rows
+                ],
+            )
 
     async def series(
         self,
@@ -2126,3 +2246,170 @@ class MetricSeriesRepository:
             "DELETE FROM metric_series WHERE bucket_ts < ?", (float(before),)
         )
         return int(getattr(cursor, "rowcount", 0) or 0)
+
+
+class MemberUtteranceRepository:
+    """``member_utterances`` 表访问：群友原话素材（只服务语感学习，不参与记忆召回）。"""
+
+    def __init__(self, db: Database) -> None:
+        self._db = db
+
+    async def add(
+        self,
+        *,
+        scope_type: str,
+        scope_id: str,
+        sender_id: str,
+        sender_name: str,
+        text: str,
+        msg_type: str = "text",
+        reply_to: str = "",
+        created_at: float,
+    ) -> int:
+        result = await self._db.execute(
+            "INSERT INTO member_utterances(scope_type, scope_id, sender_id, sender_name,"
+            " text, msg_type, reply_to, created_at) VALUES (?,?,?,?,?,?,?,?)",
+            (
+                scope_type,
+                scope_id,
+                sender_id,
+                sender_name,
+                text,
+                msg_type,
+                reply_to,
+                float(created_at),
+            ),
+        )
+        return int(result.lastrowid or 0)
+
+    async def list_for_profile(
+        self,
+        scope: MemoryScope,
+        *,
+        sender_id: str | None = None,
+        limit: int = 500,
+    ) -> list[dict[str, Any]]:
+        """取最近的原始发言；``sender_id=None`` 表示本群所有成员。"""
+        clause = "scope_type=? AND scope_id=?"
+        params: list[Any] = [scope.scope_type.value, scope.scope_id]
+        if sender_id is not None:
+            clause += " AND sender_id=?"
+            params.append(sender_id)
+        params.append(max(1, int(limit)))
+        rows = await self._db.query(
+            f"SELECT * FROM member_utterances WHERE {clause}"
+            " ORDER BY created_at DESC, id DESC LIMIT ?",
+            params,
+        )
+        return [row_to_dict(row) for row in rows]
+
+    async def count(self, scope: MemoryScope, *, sender_id: str | None = None) -> int:
+        clause = "scope_type=? AND scope_id=?"
+        params: list[Any] = [scope.scope_type.value, scope.scope_id]
+        if sender_id is not None:
+            clause += " AND sender_id=?"
+            params.append(sender_id)
+        return int(
+            await self._db.scalar(
+                f"SELECT COUNT(*) FROM member_utterances WHERE {clause}", params, default=0
+            )
+        )
+
+    async def sender_ids(self, scope: MemoryScope) -> list[str]:
+        rows = await self._db.query(
+            "SELECT sender_id, COUNT(*) AS n FROM member_utterances"
+            " WHERE scope_type=? AND scope_id=? AND sender_id != ''"
+            " GROUP BY sender_id ORDER BY n DESC",
+            (scope.scope_type.value, scope.scope_id),
+        )
+        return [str(row["sender_id"]) for row in rows]
+
+    async def prune(self, scope: MemoryScope, *, sender_id: str, keep: int) -> int:
+        """按发送者做容量控制：保留最近 ``keep`` 条，其余删除。"""
+        if keep <= 0:
+            return 0
+        result = await self._db.execute(
+            "DELETE FROM member_utterances WHERE scope_type=? AND scope_id=? AND sender_id=?"
+            " AND id NOT IN ("
+            "   SELECT id FROM member_utterances WHERE scope_type=? AND scope_id=?"
+            "   AND sender_id=? ORDER BY created_at DESC, id DESC LIMIT ?"
+            ")",
+            (
+                scope.scope_type.value,
+                scope.scope_id,
+                sender_id,
+                scope.scope_type.value,
+                scope.scope_id,
+                sender_id,
+                int(keep),
+            ),
+        )
+        return int(getattr(result, "rowcount", 0) or 0)
+
+    async def purge_sender(self, sender_id: str) -> int:
+        result = await self._db.execute(
+            "DELETE FROM member_utterances WHERE sender_id=?", (str(sender_id or ""),)
+        )
+        return int(getattr(result, "rowcount", 0) or 0)
+
+    async def purge_before(self, *, before: float) -> int:
+        result = await self._db.execute(
+            "DELETE FROM member_utterances WHERE created_at < ?", (float(before),)
+        )
+        return int(getattr(result, "rowcount", 0) or 0)
+
+    async def count_all(self) -> int:
+        return int(await self._db.scalar("SELECT COUNT(*) FROM member_utterances", default=0))
+
+
+class MemberStyleProfileRepository:
+    """``member_style_profiles`` 表访问：群/个人语感档案缓存。"""
+
+    def __init__(self, db: Database) -> None:
+        self._db = db
+
+    async def upsert(
+        self,
+        *,
+        scope_type: str,
+        scope_id: str,
+        sender_id: str,
+        profile: str,
+        sample_count: int,
+        updated_at: float,
+    ) -> None:
+        await self._db.execute(
+            "INSERT INTO member_style_profiles(scope_type, scope_id, sender_id, profile,"
+            " sample_count, updated_at) VALUES (?,?,?,?,?,?)"
+            " ON CONFLICT(scope_type, scope_id, sender_id) DO UPDATE SET"
+            " profile=excluded.profile, sample_count=excluded.sample_count,"
+            " updated_at=excluded.updated_at",
+            (scope_type, scope_id, sender_id, profile, int(sample_count), float(updated_at)),
+        )
+
+    async def get(
+        self, scope_type: str, scope_id: str, sender_id: str
+    ) -> dict[str, Any] | None:
+        row = await self._db.query_one(
+            "SELECT * FROM member_style_profiles"
+            " WHERE scope_type=? AND scope_id=? AND sender_id=?",
+            (scope_type, scope_id, sender_id),
+        )
+        return None if row is None else row_to_dict(row)
+
+    async def delete_sender(self, sender_id: str) -> int:
+        result = await self._db.execute(
+            "DELETE FROM member_style_profiles WHERE sender_id=?", (str(sender_id or ""),)
+        )
+        return int(getattr(result, "rowcount", 0) or 0)
+
+    async def delete_scope(self, scope: MemoryScope) -> int:
+        result = await self._db.execute(
+            "DELETE FROM member_style_profiles WHERE scope_type=? AND scope_id=?",
+            (scope.scope_type.value, scope.scope_id),
+        )
+        return int(getattr(result, "rowcount", 0) or 0)
+
+    async def delete_all(self) -> int:
+        result = await self._db.execute("DELETE FROM member_style_profiles")
+        return int(getattr(result, "rowcount", 0) or 0)

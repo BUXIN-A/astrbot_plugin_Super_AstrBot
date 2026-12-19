@@ -53,6 +53,53 @@ def recency_score(
     return half_life_factor(half_life_days or 14.0, elapsed_days=age_days, minimum_half_life=0.1)
 
 
+_BETA_MAX_SHIFT = 0.15
+"""动态加权允许的最大权重位移量（relevance 与 recency 各自对半承担）。"""
+
+
+def dynamic_beta(query: str) -> float:
+    """查询复杂度（0~1），RiverMemo「重塑」阶段的动态相关性加权。
+
+    长且多关键词的复杂查询（叙述一段经历、连续追问细节）更依赖**语义相关性**，
+    新近度反而会引入「最近聊过但答非所问」的噪声；短的即时提问（「在吗」「吃了吗」）
+    更依赖**新近度**。纯文本启发式：长度与词元数各占一半，零模型成本。
+
+    返回 0（纯即时短问）~1（高复杂度叙述）。
+    """
+    text = (query or "").strip()
+    if not text:
+        return 0.0
+    tokens = [token for token in tokenize(text) if token]
+    if not tokens:
+        return 0.0
+    length_factor = min(1.0, len(text) / 60.0)
+    token_factor = min(1.0, len(tokens) / 8.0)
+    return round(min(1.0, 0.5 * length_factor + 0.5 * token_factor), 4)
+
+
+def shifted_weights(
+    weight_relevance: float,
+    weight_importance: float,
+    weight_recency: float,
+    *,
+    beta: float,
+) -> tuple[float, float, float]:
+    """按查询复杂度位移 relevance / recency 权重并保持总和不变。
+
+    复杂查询（beta→1）抬高 relevance、压低 recency；简单查询（beta→0）反之；
+    beta=0.5（中性）保持原值。importance 不参与位移，三者和恒等于原总和。
+    """
+    shift = _BETA_MAX_SHIFT * (min(1.0, max(0.0, beta)) - 0.5) * 2.0
+    relevance = max(0.0, weight_relevance + shift)
+    recency = max(0.0, weight_recency - shift)
+    total = relevance + max(0.0, weight_importance) + recency
+    if total <= 0.0:
+        return weight_relevance, weight_importance, weight_recency
+    target = weight_relevance + weight_importance + weight_recency
+    scale = (target if target > 0 else 1.0) / total
+    return relevance * scale, max(0.0, weight_importance), recency * scale
+
+
 def dedupe_by_similarity(
     items: Sequence[MemoryItem],
     *,

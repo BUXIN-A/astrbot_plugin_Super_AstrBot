@@ -22,6 +22,9 @@ class Candidate:
     relevance: float = 0.0
     """路内归一化相关性（0~1），仅用于展示与单路打分。"""
     route: str = ""
+    note: dict[str, float | str] | None = None
+    """该路自带的打分注解（如 ``via`` 命中实体、``epa_boost``），
+    由融合层合并进 ``score_breakdown``；路内自查不依赖它。"""
 
 
 @dataclass

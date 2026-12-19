@@ -10,11 +10,19 @@ from dataclasses import dataclass
 from typing import Any, Mapping
 
 from . import astrbot_compat as compat
+from .astrbot_capture import (
+    PASSIVE_CAPTURE_AVAILABLE,
+    PassiveCaptureFilter,
+    capture_sink_ready,
+    release_capture_sink,
+    set_capture_sink,
+)
 from .astrbot_event import to_event_view
 from .astrbot_group import (
     GROUP_FILTER_AVAILABLE,
     GroupMessageFilter,
     apply_group_decision,
+    apply_reply_decision,
     release_group_gate,
     set_group_gate,
     to_group_signals,
@@ -25,12 +33,20 @@ from .astrbot_llm import (
     EMPATHY_BLOCK_START,
     FORGE_BLOCK_END,
     FORGE_BLOCK_START,
+    GROUP_STYLE_BLOCK_END,
+    GROUP_STYLE_BLOCK_START,
+    GROUP_VOICE_BLOCK_END,
+    GROUP_VOICE_BLOCK_START,
     MEMBERS_BLOCK_END,
     MEMBERS_BLOCK_START,
     MEMORY_BLOCK_END,
     MEMORY_BLOCK_START,
     PERSONA_BLOCK_END,
     PERSONA_BLOCK_START,
+    SPEAKER_BLOCK_END,
+    SPEAKER_BLOCK_START,
+    TIME_ANCHOR_BLOCK_END,
+    TIME_ANCHOR_BLOCK_START,
     WORLDBOOK_BLOCK_END,
     WORLDBOOK_BLOCK_START,
     AstrBotEmbeddingGateway,
@@ -38,6 +54,7 @@ from .astrbot_llm import (
     AstrBotLlmGateway,
 )
 from .astrbot_rerank import AstrBotRerankGateway
+from .astrbot_split import apply_split
 from .protocols import (
     BudgetGuard,
     ChatMessage,
@@ -92,8 +109,15 @@ __all__ = [
     "GroupMessageFilter",
     "set_group_gate",
     "release_group_gate",
+    "PASSIVE_CAPTURE_AVAILABLE",
+    "PassiveCaptureFilter",
+    "set_capture_sink",
+    "release_capture_sink",
+    "capture_sink_ready",
     "to_group_signals",
     "apply_group_decision",
+    "apply_split",
+    "apply_reply_decision",
     "compat",
     "inject_string_options",
     "clear_options",
@@ -140,6 +164,18 @@ class Harness:
 
     forge_injector: AstrBotInjector
     """PersonaForge 三层人格专用注入器：与「学习参考」分开，两者都要注入。"""
+
+    speaker_injector: AstrBotInjector
+    """说话人档案（跨群认人）专用注入器：固定写 system_prompt，独立标记。"""
+
+    group_style_injector: AstrBotInjector
+    """群聊表达约束 + 时段语气专用注入器：只在群聊注入，独立标记。"""
+
+    group_voice_injector: AstrBotInjector
+    """本群语感专用注入器：群友原话统计出的句长/标点/语气词/样例。"""
+
+    time_anchor_injector: AstrBotInjector
+    """时间感专用注入器：对话断档时注入「距上次对话多久」，防止旧事当新事。"""
 
     def describe(self) -> str:
         """一行描述，用于启动日志。"""
@@ -204,6 +240,30 @@ def create_harness(
         block_end=FORGE_BLOCK_END,
         label="人格内核",
     )
+    speaker_injector = AstrBotInjector(
+        host,
+        block_start=SPEAKER_BLOCK_START,
+        block_end=SPEAKER_BLOCK_END,
+        label="说话人档案",
+    )
+    group_style_injector = AstrBotInjector(
+        host,
+        block_start=GROUP_STYLE_BLOCK_START,
+        block_end=GROUP_STYLE_BLOCK_END,
+        label="群聊表达",
+    )
+    group_voice_injector = AstrBotInjector(
+        host,
+        block_start=GROUP_VOICE_BLOCK_START,
+        block_end=GROUP_VOICE_BLOCK_END,
+        label="本群语感",
+    )
+    time_anchor_injector = AstrBotInjector(
+        host,
+        block_start=TIME_ANCHOR_BLOCK_START,
+        block_end=TIME_ANCHOR_BLOCK_END,
+        label="时间感",
+    )
     return Harness(
         host=host,
         llm=llm,
@@ -215,4 +275,8 @@ def create_harness(
         empathy_injector=empathy_injector,
         members_injector=members_injector,
         forge_injector=forge_injector,
+        speaker_injector=speaker_injector,
+        group_style_injector=group_style_injector,
+        group_voice_injector=group_voice_injector,
+        time_anchor_injector=time_anchor_injector,
     )

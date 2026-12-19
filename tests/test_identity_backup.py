@@ -34,7 +34,7 @@ UMO = "webchat:FriendMessage:webchat!astrbot!<uuid-1>"
 UMO2 = "webchat:FriendMessage:webchat!astrbot!<uuid-2>"
 
 
-def _view(*, umo: str = UMO, sender_id: str = "u-1", sender_name: str = "谷雨") -> EventView:
+def _view(*, umo: str = UMO, sender_id: str = "u-1", sender_name: str = "测试者") -> EventView:
     return EventView(
         umo=umo,
         sender_id=sender_id,
@@ -52,17 +52,17 @@ def _view(*, umo: str = UMO, sender_id: str = "u-1", sender_name: str = "谷雨"
 
 def test_resolve_identity_strategies() -> None:
     # 默认策略：只用平台 ID
-    assert resolve_identity(sender_id="u1", sender_name="谷雨").user_key == "u1"
+    assert resolve_identity(sender_id="u1", sender_name="测试者").user_key == "u1"
     # 只有昵称时默认策略给 unknown —— 这正是「按会话切碎」的成因，需要显式改策略
-    assert resolve_identity(sender_id="", sender_name="谷雨").user_key == "unknown"
+    assert resolve_identity(sender_id="", sender_name="测试者").user_key == "unknown"
     # 昵称策略：ID 不稳定时的退路
-    nick = resolve_identity(sender_id="", sender_name="谷雨", strategy=IDENTITY_SENDER_NAME)
-    assert nick.user_key == "谷雨" and nick.source == IDENTITY_SENDER_NAME and nick.degraded
+    nick = resolve_identity(sender_id="", sender_name="测试者", strategy=IDENTITY_SENDER_NAME)
+    assert nick.user_key == "测试者" and nick.source == IDENTITY_SENDER_NAME and nick.degraded
     # 自动策略：ID 优先，缺失回退昵称
-    auto = resolve_identity(sender_id="u9", sender_name="谷雨", strategy=IDENTITY_AUTO)
+    auto = resolve_identity(sender_id="u9", sender_name="测试者", strategy=IDENTITY_AUTO)
     assert auto.user_key == "u9" and not auto.degraded
-    auto2 = resolve_identity(sender_id="", sender_name="谷雨", strategy=IDENTITY_AUTO)
-    assert auto2.user_key == "谷雨" and auto2.degraded
+    auto2 = resolve_identity(sender_id="", sender_name="测试者", strategy=IDENTITY_AUTO)
+    assert auto2.user_key == "测试者" and auto2.degraded
     # 两个来源都没有时不能退化成空键（否则所有人的记忆会挤进同一个作用域）
     assert (
         resolve_identity(sender_id="", sender_name="", strategy=IDENTITY_AUTO).user_key == "unknown"
@@ -80,8 +80,8 @@ def test_describe_observation_flags_unstable_platform_id() -> None:
     # 同一昵称、两个不同 ID、两个不同会话 → 平台 ID 不稳定
     unstable = describe_observation(
         [
-            {"umo": UMO, "sender_id": "id-a", "sender_name": "谷雨"},
-            {"umo": UMO2, "sender_id": "id-b", "sender_name": "谷雨"},
+            {"umo": UMO, "sender_id": "id-a", "sender_name": "测试者"},
+            {"umo": UMO2, "sender_id": "id-b", "sender_name": "测试者"},
         ]
     )
     assert unstable["verdict"] == "unstable_id"
@@ -90,8 +90,8 @@ def test_describe_observation_flags_unstable_platform_id() -> None:
     # 同一 ID 出现在两个会话 → ID 稳定，可以放心用 user 作用域
     stable = describe_observation(
         [
-            {"umo": UMO, "sender_id": "id-a", "sender_name": "谷雨"},
-            {"umo": UMO2, "sender_id": "id-a", "sender_name": "谷雨"},
+            {"umo": UMO, "sender_id": "id-a", "sender_name": "测试者"},
+            {"umo": UMO2, "sender_id": "id-a", "sender_name": "测试者"},
         ]
     )
     assert stable["verdict"] == "stable_id"
@@ -129,11 +129,11 @@ def test_memory_rows_carry_sender_identity(tmp_path: Path) -> None:
 
     data = asyncio.run(_run())
     assert data["item"]["sender_id"] == "u-1"
-    assert data["item"]["sender_name"] == "谷雨"
+    assert data["item"]["sender_name"] == "测试者"
     assert data["item"]["origin_umo"] == UMO
     # 导出也要带上身份，否则跨环境搬迁会丢掉归属
     assert data["exported"]["sender_id"] == "u-1"
-    assert data["exported"]["sender_name"] == "谷雨"
+    assert data["exported"]["sender_name"] == "测试者"
 
 
 def test_capture_records_identity_observation(tmp_path: Path) -> None:
@@ -170,14 +170,14 @@ def test_scope_for_uses_configured_identity(tmp_path: Path) -> None:
         )
         await app.start()
         try:
-            first = app.memory_scope_for(_view(umo=UMO, sender_id="", sender_name="谷雨"))
-            second = app.memory_scope_for(_view(umo=UMO2, sender_id="", sender_name="谷雨"))
+            first = app.memory_scope_for(_view(umo=UMO, sender_id="", sender_name="测试者"))
+            second = app.memory_scope_for(_view(umo=UMO2, sender_id="", sender_name="测试者"))
             return {"first": first.key, "second": second.key}
         finally:
             await app.shutdown()
 
     data = asyncio.run(_run())
-    assert data["first"] == data["second"] == "user:谷雨"
+    assert data["first"] == data["second"] == "user:测试者"
 
 
 def test_command_scope_matches_conversation_scope(tmp_path: Path) -> None:
@@ -198,14 +198,14 @@ def test_command_scope_matches_conversation_scope(tmp_path: Path) -> None:
         try:
             from super_astrbot.commands import CommandService
 
-            view = _view(umo=UMO, sender_id="", sender_name="谷雨")
+            view = _view(umo=UMO, sender_id="", sender_name="测试者")
             service = CommandService(app=app, config={"basic": {"admin_only_commands": False}})
             return app.memory_scope_for(view).key, service._scope(view).key
         finally:
             await app.shutdown()
 
     conversation_scope, command_scope = asyncio.run(_run())
-    assert conversation_scope == command_scope == "user:谷雨"
+    assert conversation_scope == command_scope == "user:测试者"
 
 
 # --------------------------------------------------------------------------- #
@@ -490,7 +490,7 @@ async def _seed_all_tables(app: SuperAstrBotApp) -> None:
     cursor = await db.execute(
         "INSERT INTO graph_entities(scope_type, scope_id, name, canonical_name, entity_type,"
         " weight, confidence, evidence, source, created_at, updated_at, status)"
-        " VALUES ('session', ?, '谷雨', '谷雨', 'person', 1.0, 0.8, 1, 'test', ?, ?, 'active')",
+        " VALUES ('session', ?, '测试者', '测试者', 'person', 1.0, 0.8, 1, 'test', ?, ?, 'active')",
         (view.umo, now, now),
     )
     entity_id = int(cursor.lastrowid)
@@ -532,7 +532,7 @@ async def _seed_all_tables(app: SuperAstrBotApp) -> None:
     )
     await app._reflections_repo.start(scope_type="session", scope_id=view.umo, started_at=now)
     await app._identities_repo.observe(
-        umo=view.umo, platform="webchat", sender_id="u-1", sender_name="谷雨", now=now
+        umo=view.umo, platform="webchat", sender_id="u-1", sender_name="测试者", now=now
     )
     await db.execute(
         "INSERT OR REPLACE INTO metric_series(bucket_ts, metric, scope_type, scope_id, count,"
@@ -621,9 +621,9 @@ def test_global_backup_restores_every_table(tmp_path: Path) -> None:
     # 抽查几类「以前会丢」的数据
     assert after["style_patterns"][0]["expression"] == "嗯，我在"
     assert after["affinity_state"][0]["score"] == 0.72
-    assert after["graph_entities"][0]["canonical_name"] == "谷雨"
+    assert after["graph_entities"][0]["canonical_name"] == "测试者"
     assert after["pending_reviews"][0]["payload"] == before["pending_reviews"][0]["payload"]
-    assert after["identity_seen"][0]["sender_name"] == "谷雨"
+    assert after["identity_seen"][0]["sender_name"] == "测试者"
     assert after["memory_vectors"][0]["vector"] == before["memory_vectors"][0]["vector"]
     assert after["reflection_logs"][0]["status"] == "running"
 
@@ -687,7 +687,7 @@ def test_backup_import_roundtrip_into_fresh_instance(tmp_path: Path) -> None:
     assert result["tables"]["memories"] == 2
     assert result["tables"]["journals"] == 1
     assert "迁移前的记忆" in data["memories"] and "迁移前的日记" in data["memories"]
-    assert data["sender"] == "谷雨", "导入应保留发送者身份"
+    assert data["sender"] == "测试者", "导入应保留发送者身份"
     assert data["origin_umo"].startswith("webchat:"), "导入应保留来源会话"
     # 数据库快照不覆盖运行中的库，而是另存待手动恢复
     assert Path(result["database"]["saved_to"]).is_file()

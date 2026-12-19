@@ -14,6 +14,7 @@ AstrBot 的 ``WakingCheckStage`` 在**插件的 event_filter 通过时会把事�
 
 from __future__ import annotations
 
+import inspect
 from typing import Any, Callable
 
 from . import astrbot_compat as compat
@@ -79,25 +80,36 @@ def to_group_signals(event: Any) -> GroupSignals:
     """提取群消息的额外信号（被 @ / 被引用 / 框架唤醒标记）。"""
     self_id = str(_call(event, "get_self_id", "") or "")
     messages = _call(event, "get_messages", None)
+    mentioned = _mentions_bot(messages, self_id)
+    directed_elsewhere = _directed_elsewhere(messages, self_id)
     return GroupSignals(
         self_id=self_id,
-        mentioned=_mentions_bot(messages, self_id),
-        wake=bool(getattr(event, "is_at_or_wake_command", False)),
+        mentioned=mentioned,
+        directed_elsewhere=directed_elsewhere,
+        wake=bool(getattr(event, "is_at_or_wake_command", False))
+        and (mentioned or not _mentions_all(messages)),
     )
 
 
-def apply_group_decision(event: Any, decision: GroupDecision) -> None:
+async def apply_group_decision(event: Any, decision: GroupDecision) -> None:
     """把决策落地到框架事件对象。
 
-    - ``silent``：``stop_event()``。事件不再进入后续 stage，因此既不会调用模型，
-      也不会发送任何内容；
-    - ``interject``：标记为唤醒消息并可选改写文本，使框架继续走 LLM 链路；
-    - ``reply``：不干预，沿用框架既有判定。
+    - ``silent`` / ``hold``：``stop_event()``。hold 的「下一次再加权」由业务域记录，
+      这里不做延迟发送——延迟任务持有旧事件，容易造成重复回复或脏状态；
+    - ``backchannel``：直接发一句 1–6 字的短反应，不走 LLM；发送失败才回退成
+      「让模型回一句短话」的提示，保证不哑火；
+    - ``interject`` / ``take_turn`` / ``reply``：标记唤醒（可选改写文本），
+      使框架继续走 LLM 链路；
+    - 其余未知动作：不干预，沿用框架既有判定。
     """
-    if decision.action == "silent":
+    if decision.action in ("silent", "hold"):
         event.stop_event()
         return
-    if decision.action != "interject":
+    if decision.action == "backchannel":
+        if await _send_short_reaction(event, decision.text):
+            event.stop_event()
+        return
+    if decision.action not in ("interject", "take_turn", "reply"):
         return
 
     if decision.text:
@@ -110,6 +122,54 @@ def apply_group_decision(event: Any, decision: GroupDecision) -> None:
         event.is_wake = True
     except Exception:  # 标记失败即退回框架原判定
         pass
+
+
+async def _send_short_reaction(event: Any, text: str) -> bool:
+    """发送一句短反应；返回是否成功（失败时调用方不终止事件）。
+
+    优先走框架的 ``send``：短反应必须即时、廉价，不能为了「确实」两个字再调一次模型。
+    只有在框架不支持或发送抛错时，才退回「提示模型回一句短的」——那会多一次 LLM 调用，
+    但总比该出声时完全哑掉好。
+    """
+    body = str(text or "").strip()
+    if not body:
+        return False
+    sender = getattr(event, "send", None)
+    if callable(sender):
+        try:
+            result = sender(body)
+            if inspect.isawaitable(result):
+                await result
+            return True
+        except Exception:  # noqa: BLE001 - 发送失败走回退路径
+            pass
+    try:
+        event.message_str = f"（只回一句 1-6 字的短反应，不要提问、不要展开）{body}"
+        event.is_at_or_wake_command = True
+        event.is_wake = True
+        return True
+    except Exception:  # noqa: BLE001
+        return False
+
+
+def apply_reply_decision(event: Any, decision: GroupDecision) -> None:
+    """把「被点名 / 私聊」回复门控的决策落地到事件对象。
+
+    与 ``apply_group_decision`` 的区别：不为私聊补打唤醒标记（私聊本就走 LLM 链路），
+    只在需要时改写文本、在沉默时终止事件。
+
+    - ``silent``：``stop_event()``，不回复；
+    - 其余：若携带合并文本则写回 ``message_str``，让框架用整段攒话内容生成一次回复。
+    """
+
+    if decision.action == "silent":
+        event.stop_event()
+        return
+    if decision.text:
+        try:
+            event.message_str = decision.text
+        except Exception:  # 只读属性等异常场景保持原文
+            pass
 
 
 def _mentions_bot(messages: Any, self_id: str) -> bool:
@@ -126,3 +186,33 @@ def _mentions_bot(messages: Any, self_id: str) -> bool:
             if str(getattr(component, "sender_id", "") or "") == self_id:
                 return True
     return False
+
+
+def _directed_elsewhere(messages: Any, self_id: str) -> bool:
+    """消息显式指向其他用户时，不把它当作对 Bot 的提问。"""
+    if not isinstance(messages, (list, tuple)):
+        return False
+    at_cls = compat.SYMBOLS.At
+    reply_cls = compat.SYMBOLS.Reply
+    for component in messages:
+        if at_cls is not None and isinstance(component, at_cls):
+            target_id = str(getattr(component, "qq", "") or "")
+            if target_id and target_id != self_id:
+                return True
+        elif reply_cls is not None and isinstance(component, reply_cls):
+            target_id = str(getattr(component, "sender_id", "") or "")
+            if target_id and target_id not in {"0", self_id}:
+                return True
+    return False
+
+
+def _mentions_all(messages: Any) -> bool:
+    """@全体不算对 Bot 的直接点名，即使框架将其标为唤醒消息。"""
+    at_cls = compat.SYMBOLS.At
+    if at_cls is None or not isinstance(messages, (list, tuple)):
+        return False
+    return any(
+        isinstance(component, at_cls)
+        and str(getattr(component, "qq", "") or "").lower() == "all"
+        for component in messages
+    )

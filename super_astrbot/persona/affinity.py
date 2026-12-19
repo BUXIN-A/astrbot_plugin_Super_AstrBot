@@ -189,7 +189,10 @@ class AffinityService:
 
         kind, source, _ = await self._classify(content)
         moment = self._clock() if now is None else now
-        scope = MemoryScope.for_session(view.umo)
+        # 好感度按发送者（user 作用域）累积，而不是按会话：
+        # 按会话存会让同一个人换一个群就「变回陌生人」，这是「换群不认人」
+        # 的表现之一。历史 session 行不再被读取，新写入一律落 user 域。
+        scope = MemoryScope.for_user(view.sender_id)
 
         current = await self._affinities.get(scope.scope_type.value, scope.scope_id, view.sender_id)
         base_score = float(
@@ -309,7 +312,11 @@ class AffinityService:
         return await self._affinities.count_all()
 
     async def clear(self, scope: MemoryScope) -> int:
-        return await self._affinities.clear_scopes(retrieval_scopes(scope))
+        # 好感度按人（user 作用域）累积：除常规作用域并集外，还要清掉 user 域的行，
+        # 否则 /sab reset 这类显式清空对按人累积的记录无效。
+        cleared = await self._affinities.clear_scopes(retrieval_scopes(scope))
+        cleared += await self._affinities.clear_user_scopes()
+        return cleared
 
     def snapshot(self) -> dict[str, Any]:
         return {

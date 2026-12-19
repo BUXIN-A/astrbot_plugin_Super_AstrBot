@@ -22,7 +22,14 @@ from ...spec.scopes import MemoryScope
 from ...storage import MemoryRepository
 from ..models import KIND_JOURNAL, SOURCE_JOURNAL, STATUS_ACTIVE, MemoryItem
 from .base import RouteOutcome
-from .fusion import dedupe_by_similarity, normalize, recency_score, rrf_fuse
+from .fusion import (
+    dedupe_by_similarity,
+    dynamic_beta,
+    normalize,
+    recency_score,
+    rrf_fuse,
+    shifted_weights,
+)
 from .rerank import (
     RERANK_LEXICAL,
     RERANK_OFF,
@@ -48,6 +55,11 @@ class RetrievalConfig:
     journal_boost: float = 0.15
     route_timeout: float = 6.0
     candidate_multiplier: int = 4
+    dynamic_weighting: bool = True
+    """RiverMemo「重塑」：按查询复杂度动态位移 relevance/recency 权重（§2-D）。
+
+    关闭即回到固定的三因子权重（原行为）。
+    """
     rerank: RerankSettings = field(default_factory=RerankSettings)
 
 
@@ -67,6 +79,16 @@ class RetrievalResult:
 
     rerank_note: str = ""
     """未走重排序模型时的原因（人类可读）。"""
+
+    speaker_note: str = ""
+    """说话人身份硬指令（仅对话链路召回时填写），由说话人注入域写入 system_prompt。
+
+    解决「换群不认人」的注入侧断点：相似度召回不知道当前说话人是谁，
+    即使召回了他的记忆，模型也未必能和眼前的人对上号。
+    """
+
+    speaker_block: str = ""
+    """说话人档案正文（共同经历等），与 ``speaker_note`` 一起走 system_prompt 注入。"""
 
     @property
     def route_summary(self) -> str:
@@ -120,6 +142,11 @@ class HybridRetriever:
     @property
     def route_names(self) -> list[str]:
         return [str(getattr(route, "name", "unknown")) for route in self._routes]
+
+    @property
+    def top_k(self) -> int:
+        """未显式传 limit 时实际使用的注入条数（调用方二次合并时守同一条上限）。"""
+        return max(1, int(self._config.top_k))
 
     @property
     def rerank_note(self) -> str:
@@ -200,6 +227,27 @@ class HybridRetriever:
         current = now if now is not None else time.time()
         config = self._config
 
+        # RiverMemo「重塑」（§2-D）：按查询复杂度动态位移三因子权重。
+        beta = dynamic_beta(text) if config.dynamic_weighting else 0.0
+        weight_relevance, weight_importance, weight_recency = (
+            shifted_weights(
+                config.weight_relevance,
+                config.weight_importance,
+                config.weight_recency,
+                beta=beta,
+            )
+            if beta > 0.0
+            else (config.weight_relevance, config.weight_importance, config.weight_recency)
+        )
+
+        # 各检索路的打分注解（via 命中实体 / epa_boost / residual）并入明细
+        notes: dict[int, dict[str, float | str]] = {}
+        for outcome in outcome_list:
+            for candidate in outcome.candidates:
+                if candidate.note:
+                    merged = notes.setdefault(candidate.memory_id, {})
+                    merged.update(candidate.note)
+
         scored: list[MemoryItem] = []
         for memory_id, item in items_by_id.items():
             relevance_value = relevance.get(memory_id, 0.0)
@@ -211,9 +259,9 @@ class HybridRetriever:
                 half_life_days=config.half_life_days,
             )
             score = (
-                config.weight_relevance * relevance_value
-                + config.weight_importance * importance
-                + config.weight_recency * recency
+                weight_relevance * relevance_value
+                + weight_importance * importance
+                + weight_recency * recency
             )
             boost = 0.0
             if item.kind == KIND_JOURNAL or item.source == SOURCE_JOURNAL:
@@ -230,6 +278,10 @@ class HybridRetriever:
                 "access_count": float(item.access_count),
                 "rerank_source": rerank.source,
             }
+            if beta > 0.0:
+                item.score_breakdown["beta"] = beta
+            if memory_id in notes:
+                item.score_breakdown.update(notes[memory_id])
             if rerank.applied:
                 item.score_breakdown["rerank"] = round(rerank.scores.get(memory_id, 0.0), 6)
             if score >= config.min_score:

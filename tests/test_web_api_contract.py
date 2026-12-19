@@ -13,6 +13,7 @@
 from __future__ import annotations
 
 import asyncio
+import json
 import sys
 import types
 from pathlib import Path
@@ -96,9 +97,20 @@ def _install_web_stub() -> Any:
 
 
 _WEB = _install_web_stub()
-_REQUEST: FakeRequest = _WEB.request
 
 from super_astrbot.web import api as web_api  # noqa: E402  必须在注入替身之后导入
+
+# 环境无关化：uv / 线上环境里真实 ``astrbot.api.web`` 可导入，``_install_web_stub``
+# 按设计不遮蔽线上依赖（request 变成只读代理、json_response 返回框架响应对象）。
+# 处理器在调用时经 **api 模块全局** 查找 request / json_response / error_response，
+# 因此这里直接替换模块属性——对「无 astrbot（替身）」与「有 astrbot（真实）」都成立。
+web_api.request = FakeRequest()
+web_api.json_response = lambda payload: payload
+web_api.error_response = lambda message, status_code=400: {
+    "status": "error",
+    "message": message,
+    "status_code": status_code,
+}
 
 
 def _use_request(
@@ -108,10 +120,9 @@ def _use_request(
     files: dict[str, Any] | None = None,
     method: str = "GET",
 ) -> None:
-    _REQUEST.query = FakeQuery(query or {})
-    _REQUEST._body = body
-    _REQUEST._files = files or {}
-    _REQUEST.method = method
+    web_api.request = FakeRequest(
+        query=query or {}, body=body, files=files or {}, method=method
+    )
 
 
 def _data(response: dict[str, Any]) -> dict[str, Any]:
@@ -483,3 +494,101 @@ def test_memory_list_status_all_is_unfiltered(app: Any) -> None:
     assert data["active"]["total"] == 1
     assert data["unknown"]["status"] == "active", "未知状态应保守回退 active"
     assert {row["status"] for row in data["unknown"]["items"]} == {"active"}
+
+
+# --------------------------------------------------------------------------- #
+# 拟人化二期（1.4.1）：配置页 → 功能页的设置同步与新参数 UI 呈现
+# --------------------------------------------------------------------------- #
+
+
+class _SchemaConfig(dict):
+    """带 ``schema`` 面的配置替身：模拟 ``AstrBotConfig.schema``（摊平自 _conf_schema.json）。"""
+
+    def __init__(self, values: dict[str, Any], schema: dict[str, Any]) -> None:
+        super().__init__(values)
+        self.schema = schema
+
+
+def _load_schema() -> dict[str, Any]:
+    path = Path(__file__).resolve().parent.parent / "_conf_schema.json"
+    return json.loads(path.read_text(encoding="utf-8"))
+
+
+def test_feature_settings_sync_schema_to_feature_page(tmp_path: Path) -> None:
+    """配置页 schema → 功能页设置面板：二期可调参数必须全部进入功能页可编辑。"""
+    app = SuperAstrBotApp(
+        star=FakeStar(),
+        context=FakeContext(),
+        config=_SchemaConfig(
+            {
+                "group": {"enabled": True, "followup_rate": 0.12, "interject_threshold": 0.35},
+                "context": {"enabled": True, "max_tokens": 14000},
+                "empathy": {"enabled": True, "min_intensity": 0.6, "temperature": 0.3},
+                "splitter": {"enabled": True, "delay_base": 0.7},
+            },
+            _load_schema(),
+        ),
+        data_dir=tmp_path,
+    )
+    specs = app.feature_setting_specs()
+    all_keys = {item["key"] for items in specs.values() for item in items}
+    for key in (
+        "group.followup_rate",
+        "group.interject_threshold",
+        "group.engine",
+        "group.activity",
+        "context.max_tokens",
+        "context.keep_recent",
+        "empathy.min_intensity",
+        "empathy.temperature",
+        "splitter.delay_base",
+        "splitter.stand_down_when_peer",
+    ):
+        assert key in all_keys, f"功能页设置面板缺少 {key}"
+
+    # 实时值随配置走（配置页改了，功能页下一次拉取即反映）
+    followup = next(
+        item for item in specs["group.enabled"] if item["key"] == "group.followup_rate"
+    )
+    assert followup["value"] == pytest.approx(0.12)
+    assert followup["type"] == "float"
+
+
+def test_set_feature_setting_tunes_followup_rate(tmp_path: Path) -> None:
+    """功能页保存 group.followup_rate：类型收敛 → 写入配置（面板调参闭环）。"""
+    config = _SchemaConfig({"group": {"enabled": True, "followup_rate": 0.12}}, _load_schema())
+    app = SuperAstrBotApp(star=FakeStar(), context=FakeContext(), config=config, data_dir=tmp_path)
+
+    result = asyncio.run(app.set_feature_setting("group.followup_rate", "0.2"))
+
+    assert result["ok"] is True, result
+    assert config["group"]["followup_rate"] == pytest.approx(0.2), "字符串 0.2 应收敛为 float"
+
+    rejected = asyncio.run(app.set_feature_setting("group.followup_rate___", 0.2))
+    assert rejected["ok"] is False, "白名单之外的路径必须拒绝（防任意路径注入）"
+
+
+def test_group_context_exposes_new_engine_tunables() -> None:
+    """功能页「群上下文」卡片：新引擎参数（engine/插话线/活跃度/补一句）必须可呈现。"""
+    from super_astrbot.group.config import GroupConfig
+    from super_astrbot.web import panel
+
+    app = types.SimpleNamespace(
+        group_config=GroupConfig(
+            enabled=True,
+            engine="full",
+            interject_threshold=0.35,
+            activity=0.7,
+            cooldown_seconds=25,
+            max_per_hour=10,
+        ),
+        group_service=None,
+        _config={"group": {"followup_rate": 0.12}},
+    )
+    data = asyncio.run(panel.group_context(app))
+    assert data["engine"] == "full"
+    assert data["interject_threshold"] == pytest.approx(0.35)
+    assert data["activity"] == pytest.approx(0.7)
+    assert data["followup_rate"] == pytest.approx(0.12)
+    assert "attention_threshold" in data, "legacy 引擎的旧阈值仍需返回"
+    assert "backchannel_enabled" in data and "hold_enabled" in data

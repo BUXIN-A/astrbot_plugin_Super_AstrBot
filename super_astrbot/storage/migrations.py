@@ -11,6 +11,7 @@
 from __future__ import annotations
 
 from dataclasses import dataclass
+from typing import Any
 
 
 @dataclass(frozen=True)
@@ -465,6 +466,64 @@ MIGRATIONS: tuple[Migration, ...] = (
             "CREATE INDEX IF NOT EXISTS idx_proactive_queue_umo ON proactive_queue(umo, status)",
         ),
     ),
+    Migration(
+        version=7,
+        description="VCP/RiverMemo 理论版：TKG 边新鲜度（时间衰减基准）",
+        statements=(
+            "ALTER TABLE tkg_edges ADD COLUMN last_seen REAL NOT NULL DEFAULT 0",
+            "UPDATE tkg_edges SET last_seen = valid_from WHERE last_seen = 0",
+            "CREATE INDEX IF NOT EXISTS idx_tkg_edge_last_seen ON tkg_edges(last_seen)",
+        ),
+    ),
+    Migration(
+        version=8,
+        description="A 目标语感层：群友原话语料 + 群/个人风格档案",
+        statements=(
+            # 群友原话是「风格素材」，与「理解后的记忆」分开存：
+            # 记忆会被反思/整合改写，原话保留标点、语气词与错别字，才能学到语感。
+            """
+            CREATE TABLE IF NOT EXISTS member_utterances (
+                id          INTEGER PRIMARY KEY AUTOINCREMENT,
+                scope_type  TEXT NOT NULL,
+                scope_id    TEXT NOT NULL,
+                sender_id   TEXT NOT NULL DEFAULT '',
+                sender_name TEXT NOT NULL DEFAULT '',
+                text        TEXT NOT NULL,
+                msg_type    TEXT NOT NULL DEFAULT 'text',
+                reply_to    TEXT NOT NULL DEFAULT '',
+                created_at  REAL NOT NULL
+            )
+            """,
+            "CREATE INDEX IF NOT EXISTS idx_member_utter_scope_time ON member_utterances(scope_type, scope_id, created_at DESC)",
+            "CREATE INDEX IF NOT EXISTS idx_member_utter_sender_time ON member_utterances(scope_type, scope_id, sender_id, created_at DESC)",
+            # 群/个人语感档案：sender_id 为空串表示「本群整体」，否则是某位群友。
+            # profile 是 JSON，保存句长/标点/语气词/表情/高频词/代表原话等统计结果。
+            """
+            CREATE TABLE IF NOT EXISTS member_style_profiles (
+                scope_type   TEXT NOT NULL,
+                scope_id     TEXT NOT NULL,
+                sender_id    TEXT NOT NULL DEFAULT '',
+                profile      TEXT NOT NULL DEFAULT '{}',
+                sample_count INTEGER NOT NULL DEFAULT 0,
+                updated_at   REAL NOT NULL,
+                PRIMARY KEY (scope_type, scope_id, sender_id)
+            )
+            """,
+            "CREATE INDEX IF NOT EXISTS idx_member_style_updated ON member_style_profiles(updated_at DESC)",
+        ),
+    ),
+    Migration(
+        version=9,
+        description=(
+            "记忆显式时间语义：event_time = 事件实际发生时刻（反思素材末条消息时间），"
+            "存量按 created_at 回填；注入时据此标注「N 天前」，防止旧事被当新事"
+        ),
+        statements=(
+            "ALTER TABLE memories ADD COLUMN event_time REAL NOT NULL DEFAULT 0",
+            "UPDATE memories SET event_time = created_at WHERE event_time = 0",
+            "CREATE INDEX IF NOT EXISTS idx_memories_event_time ON memories(event_time)",
+        ),
+    ),
 )
 """迁移列表。当前 schema 版本 = 最后一项的 version。"""
 
@@ -472,3 +531,97 @@ CURRENT_VERSION: int = MIGRATIONS[-1].version if MIGRATIONS else 0
 
 FTS_STATEMENTS: tuple[str, ...] = _FTS_STATEMENTS
 """FTS 建表语句单独管理：FTS5 可能不被某些 SQLite 构建支持，失败时需降级而非中断迁移。"""
+
+
+# --------------------------------------------------------------------------- #
+# 启动自修复（VCP 韧性运维，见迁移方案 §9）
+# --------------------------------------------------------------------------- #
+
+
+async def self_repair(db: Any, *, logger: Any | None = None) -> dict[str, Any]:
+    """启动自修复：外键完整性校验 + 库完整性检查。
+
+    只删「确定孤立」的行——引用了不存在记忆的向量、引用了不存在节点的 TKG 边、
+    引用了不存在实体/记忆的图谱关系。**不做破坏性操作**（不自动重建 FTS、不动
+    有主的行）：FTS 缺口交由 ``/sab reindex`` 显式补偿，这里只报告缺失规模。
+
+    返回各项清理计数与 ``PRAGMA integrity_check`` 结果，供启动日志与面板展示。
+    """
+    result: dict[str, Any] = {
+        "orphan_vectors": 0,
+        "orphan_tkg_edges": 0,
+        "orphan_graph_relations": 0,
+        "orphan_memory_entities": 0,
+        "integrity": "unknown",
+    }
+    try:
+        result["orphan_vectors"] = int(
+            (
+                await db.execute(
+                    "DELETE FROM memory_vectors WHERE memory_id NOT IN (SELECT id FROM memories)"
+                )
+            ).rowcount
+        )
+    except Exception as exc:
+        if logger is not None:
+            logger.warning("自修复清理孤儿向量失败：%s", exc)
+    try:
+        result["orphan_tkg_edges"] = int(
+            (
+                await db.execute(
+                    "DELETE FROM tkg_edges WHERE src_id NOT IN (SELECT id FROM tkg_nodes)"
+                    " OR dst_id NOT IN (SELECT id FROM tkg_nodes)"
+                )
+            ).rowcount
+        )
+    except Exception as exc:
+        if logger is not None:
+            logger.warning("自修复清理孤儿 TKG 边失败：%s", exc)
+    try:
+        result["orphan_graph_relations"] = int(
+            (
+                await db.execute(
+                    "DELETE FROM graph_relations WHERE src_entity_id NOT IN"
+                    " (SELECT id FROM graph_entities) OR dst_entity_id NOT IN"
+                    " (SELECT id FROM graph_entities)"
+                )
+            ).rowcount
+        )
+    except Exception as exc:
+        if logger is not None:
+            logger.warning("自修复清理孤儿图谱关系失败：%s", exc)
+
+    # memory_entities 是「记忆 ↔ 实体」关联表，之前没有任何清理路径：删记忆/实体后
+    # 关联行会永久残留，表随运行时间无限增长，还会把已删实体统计进度数。
+    try:
+        result["orphan_memory_entities"] = int(
+            (
+                await db.execute(
+                    "DELETE FROM memory_entities WHERE memory_id NOT IN"
+                    " (SELECT id FROM memories) OR entity_id NOT IN"
+                    " (SELECT id FROM graph_entities)"
+                )
+            ).rowcount
+        )
+    except Exception as exc:
+        if logger is not None:
+            logger.warning("自修复清理孤儿记忆-实体关联失败：%s", exc)
+
+    try:
+        row = await db.query_one("PRAGMA integrity_check")
+        result["integrity"] = str(row[0]) if row is not None else "unknown"
+    except Exception as exc:
+        result["integrity"] = f"检查失败:{exc}"
+
+    repaired = sum(
+        int(result.get(key) or 0)
+        for key in (
+            "orphan_vectors",
+            "orphan_tkg_edges",
+            "orphan_graph_relations",
+            "orphan_memory_entities",
+        )
+    )
+    if repaired and logger is not None:
+        logger.info("启动自修复完成：%s", result)
+    return result

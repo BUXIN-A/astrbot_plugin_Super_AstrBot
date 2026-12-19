@@ -77,6 +77,25 @@ _QUESTION_MARKERS = (
     "帮",
 )
 
+_ALIAS_ADDRESS_CUES = (
+    "你",
+    "帮",
+    "看",
+    "觉得",
+    "怎么",
+    "为什么",
+    "解释",
+    "讲讲",
+    "说说",
+    "能",
+    "可以",
+    "这个",
+    "这题",
+    "回答",
+    "告诉",
+    "在吗",
+)
+
 
 @dataclass(frozen=True)
 class AttentionScore:
@@ -98,6 +117,23 @@ def alias_hit(text: str, aliases: Sequence[str]) -> bool:
     """是否出现 Bot 的称呼词（大小写不敏感）。"""
     lowered = text.lower()
     return any(alias.lower() in lowered for alias in aliases if alias)
+
+
+def addresses_bot(text: str, aliases: Sequence[str]) -> bool:
+    """判断配置的 Bot 称呼是否像直接呼叫，而非仅在句中被提及。"""
+    lowered = text.lower().strip()
+    for alias in aliases:
+        name = alias.strip().lower()
+        if not name:
+            continue
+        start = 0
+        while (index := lowered.find(name, start)) >= 0:
+            before = lowered[:index].rstrip(" \t,，:：;；!?？。")
+            after = lowered[index + len(name) :].lstrip(" \t,，:：;；")
+            if not before or any(after.startswith(cue) for cue in _ALIAS_ADDRESS_CUES):
+                return True
+            start = index + len(name)
+    return False
 
 
 def topic_overlap(tokens: Sequence[str], recent_texts: Iterable[str]) -> float:

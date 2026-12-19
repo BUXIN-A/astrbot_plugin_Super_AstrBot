@@ -66,7 +66,34 @@ FUSION_MODULES: tuple[dict[str, str], ...] = (
         "capability": "worldbook.enabled",
     },
     {"key": "decay", "title": "艾宾浩斯衰减", "domain": "fusion", "capability": "fusion.decay"},
+    # 以下三项是「检索/后台增强」，没有独立服务对象（service=""）：状态只看能力开关。
+    # 总览页的「融合模块健康」必须与 spec/capabilities.py 的融合域能力一一对应，
+    # 否则关掉 RiverMemo/Flow/Metis 时该页仍显示一切正常。
+    {
+        "key": "rivermemo",
+        "title": "RiverMemo 波浪检索",
+        "domain": "rivermemo",
+        "capability": "rivermemo.enabled",
+        "service": "",
+    },
+    {
+        "key": "flow",
+        "title": "Flow 对话流连续性",
+        "domain": "flow",
+        "capability": "flow.enabled",
+        "service": "",
+    },
+    {
+        "key": "metis",
+        "title": "元思考后台巡检",
+        "domain": "metis",
+        "capability": "metis.enabled",
+        "service": "metis",
+    },
 )
+
+_SERVICE_ALIASES = {"introspection": "forge", "latrace": "tkg", "metis": "metis"}
+"""模块 key → 实际服务对象 key（同名模块不需要登记）。"""
 
 
 class FusionStatusService:
@@ -295,11 +322,28 @@ class FusionStatusService:
             detail["tkg"] = stats
         if not self._enabled("memory.enabled"):
             return {"hint": "长期记忆未启用"}, "off"
-        detail["hint"] = (
+        # 检索增强的开关状态并入提示：关掉 RiverMemo/Flow 时总览页必须看得出来，
+        # 否则「召回效果变差」会被误判成 bug。
+        enhancements = [
+            title
+            for key, title in (
+                ("rivermemo.enabled", "RiverMemo"),
+                ("flow.enabled", "Flow"),
+            )
+            if self._enabled(key)
+        ]
+        base = (
             f"时序图谱节点 {detail.get('tkg', {}).get('nodes', 0)}"
             if detail.get("tkg")
             else "混合召回（关键词 + 向量 + 可选重排）"
         )
+        detail["hint"] = (
+            base + (f" · 增强：{' / '.join(enhancements)}" if enhancements else " · 增强已关闭")
+        )
+        detail["enhancements"] = {
+            "rivermemo": self._enabled("rivermemo.enabled"),
+            "flow": self._enabled("flow.enabled"),
+        }
         return detail, "on"
 
     async def _stage_persona(self) -> tuple[dict[str, Any], str]:
@@ -360,23 +404,39 @@ class FusionStatusService:
 
     async def _stage_sediment(self) -> tuple[dict[str, Any], str]:
         detail: dict[str, Any] = {}
+        enabled_caps = {
+            "graph": self._enabled("graph.enabled"),
+            "worldbook": self._enabled("worldbook.enabled"),
+            "latrace": self._enabled("latrace.enabled"),
+            "decay": self._enabled("fusion.decay"),
+        }
+        if not any(enabled_caps.values()):
+            # 之前无论开关如何都报「on」：能力全关时总览页仍显示沉淀正常。
+            return {"hint": "沉淀域未启用（图谱 / 世界书 / 时序图谱 / 衰减均关闭）"}, "off"
         tkg = self._service("tkg")
-        if tkg is not None and self._enabled("latrace.enabled"):
-            detail["tkg"] = await tkg.stats()
+        if tkg is not None and enabled_caps["latrace"]:
+            try:
+                detail["tkg"] = await tkg.stats()
+            except Exception:  # noqa: BLE001
+                pass
         graph = self._service("graph")
-        if graph is not None:
+        if graph is not None and enabled_caps["graph"]:
             try:
                 detail["graph"] = await graph.stats()
             except Exception:  # noqa: BLE001
                 pass
         worldbook = self._service("worldbook")
-        if worldbook is not None:
-            detail["worldbook"] = await worldbook.stats()
+        if worldbook is not None and enabled_caps["worldbook"]:
+            try:
+                detail["worldbook"] = await worldbook.stats()
+            except Exception:  # noqa: BLE001
+                pass
         decay = self._service("decay")
-        if decay is not None:
-            detail["decay"] = await decay.stats()
-        if not detail:
-            return {"hint": "沉淀域未启用"}, "off"
+        if decay is not None and enabled_caps["decay"]:
+            try:
+                detail["decay"] = await decay.stats()
+            except Exception:  # noqa: BLE001
+                pass
         parts = []
         if detail.get("tkg"):
             parts.append(f"图谱节点 {detail['tkg'].get('nodes', 0)}")
@@ -384,7 +444,10 @@ class FusionStatusService:
             parts.append(f"世界书 {detail['worldbook'].get('entries', 0)} 条")
         if detail.get("decay"):
             parts.append(f"平均重要度 {detail['decay'].get('avg_importance', 0)}")
-        detail["hint"] = " · ".join(parts) or "图谱 / 衰减 / 现实桥"
+        if not parts:
+            parts.append("已启用但暂无可统计模块")
+        detail["capabilities"] = enabled_caps
+        detail["hint"] = " · ".join(parts)
         return detail, "on"
 
     # ------------------------------------------------------------------ #
@@ -397,9 +460,6 @@ class FusionStatusService:
         caps = self._capabilities()
         for spec in FUSION_MODULES:
             enabled = bool(caps.get(spec["capability"], False))
-            service = self._service(spec["key"]) or self._service(
-                {"introspection": "forge", "latrace": "tkg"}.get(spec["key"], spec["key"])
-            )
             row: dict[str, Any] = {
                 "key": spec["key"],
                 "title": spec["title"],
@@ -409,6 +469,18 @@ class FusionStatusService:
                 "status": "off" if not enabled else "online",
                 "detail": "",
             }
+            if "service" in spec and not spec["service"]:
+                # 纯能力模块（检索增强）：没有独立服务对象，开关即状态。
+                row["status"] = "online" if enabled else "off"
+                row["detail"] = (
+                    "检索增强已生效（无独立模块进程）"
+                    if enabled
+                    else "未启用（功能页可开）"
+                )
+                items.append(row)
+                continue
+            service_key = spec.get("service") or _SERVICE_ALIASES.get(spec["key"], spec["key"])
+            service = self._service(service_key)
             if enabled and service is None:
                 row.update({"status": "degraded", "detail": "模块未装配"})
             elif enabled and service is not None:
@@ -464,5 +536,17 @@ class FusionStatusService:
         if key == "decay":
             return (
                 f"活跃记忆 {stats.get('memories', 0)} · 平均重要度 {stats.get('avg_importance', 0)}"
+            )
+        if key == "metis":
+            return (
+                f"待审积压 {stats.get('pending', 0)} · 孤立节点 {stats.get('isolated', 0)}"
+                f" · 冲突 {stats.get('conflicts', 0)}"
+            )
+        if key == "evolution":
+            # EvolutionService.stats() 返回 total / recent / milestones，没有 events 键。
+            # 之前读 events 永远得到 0，面板会误报「演化事件 0 条」。
+            return (
+                f"演化事件 {stats.get('total', 0)} 条"
+                f"（近 7 天 {stats.get('recent', 0)} 条 · 里程碑 {stats.get('milestones', 0)}）"
             )
         return ""

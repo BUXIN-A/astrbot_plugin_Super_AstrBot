@@ -138,7 +138,15 @@ def test_app_full_loop(tmp_path: Path) -> None:
 
         # 卸载后再取一次状态，应优雅降级而不是抛异常
         post_status = await app.status()
+        # 注入落点环境无关：真实 astrbot 环境走临时内容块（TextPart 可用），
+        # 无框架环境回退 system_prompt——两通道都算「注入成功」。
+        blob = "\n".join(
+            str(getattr(part, "text", part)) for part in request.extra_user_content_parts
+        )
+        if not blob.strip():
+            blob = str(request.system_prompt)
         return (
+            blob,
             str(request.system_prompt),
             buffered,
             status,
@@ -146,11 +154,11 @@ def test_app_full_loop(tmp_path: Path) -> None:
             f"{database_path}|{post_status.get('database')}",
         )
 
-    injected, buffered, status, ready_after_shutdown, db_paths = asyncio.run(_run())
+    injected, system_prompt, buffered, status, ready_after_shutdown, db_paths = asyncio.run(_run())
 
     assert MEMORY_BLOCK_START in injected, "应注入记忆块"
     assert "爬山" in injected, "应召回相关记忆"
-    assert "基础提示" in injected, "不应破坏原有 system_prompt"
+    assert "基础提示" in system_prompt, "不应破坏原有 system_prompt"
 
     assert buffered == 1, "用户消息应进入对话缓冲"
 
@@ -158,7 +166,10 @@ def test_app_full_loop(tmp_path: Path) -> None:
     assert status["plugin_version"], "状态中应包含插件版本"
     framework = status["framework"]
     assert set(framework) >= {"version", "symbols_ok", "available", "missing"}
-    assert framework["symbols_ok"] is False, "无 AstrBot 环境时应如实报告符号不可用"
+    # 环境无关：无 astrbot 时如实报告符号不可用；uv / 线上环境符号可用。
+    assert isinstance(framework["symbols_ok"], bool)
+    if framework["symbols_ok"]:
+        assert framework["available"], "符号可用时 available 不应为空"
     assert status["fts"] in (True, False)
     assert status["capabilities"]["memory.enabled"] is True
     # 无 Embedding 提供商 → 向量能力应被自动降级

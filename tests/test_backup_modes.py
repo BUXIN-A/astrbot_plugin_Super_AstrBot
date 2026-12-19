@@ -12,6 +12,7 @@
 from __future__ import annotations
 
 import asyncio
+import hashlib
 import io
 import json
 import zipfile
@@ -192,14 +193,24 @@ def test_replace_mode_rolls_back_all_tables_on_failure(tmp_path: Path) -> None:
         finally:
             await source.shutdown()
 
-        # 破坏第 3 张表（memory_links）里的一行：created_at 是 NOT NULL
+        # 破坏第 3 张表（memory_links）里的一行：created_at 是 NOT NULL。
+        # 同时同步更新清单里的 sha256——本用例验证的是「约束冲突 → 整体回滚」，
+        # 而不是「篡改包被摘要校验拦截」（后者会整表跳过，恢复反而成功）。
         def corrupt(entries: dict[str, bytes]) -> None:
-            rows = json.loads(entries["tables/memory_links.json"].decode("utf-8"))
+            entry = "tables/memory_links.json"
+            rows = json.loads(entries[entry].decode("utf-8"))
             assert rows, "需要至少一行才能构造约束冲突"
             rows[0]["created_at"] = None
-            entries["tables/memory_links.json"] = json.dumps(rows, ensure_ascii=False).encode(
-                "utf-8"
-            )
+            blob = json.dumps(rows, ensure_ascii=False).encode("utf-8")
+            entries[entry] = blob
+            manifest = json.loads(entries["manifest.json"].decode("utf-8"))
+            manifest["files"][entry] = {
+                "bytes": len(blob),
+                "sha256": hashlib.sha256(blob).hexdigest(),
+            }
+            entries["manifest.json"] = json.dumps(
+                manifest, ensure_ascii=False, indent=2
+            ).encode("utf-8")
 
         broken = _rewrite_zip(raw, corrupt)
 

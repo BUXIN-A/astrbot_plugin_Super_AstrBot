@@ -429,6 +429,36 @@ class MembersService:
         result["summary"] = member.get("memory_summary") or ""
         return result
 
+    async def distill_all(self) -> dict[str, int]:
+        """为达到互动门槛的群友批量建档 / 刷新（在线路径，进程内完成，零外部依赖）。
+
+        只写 ``member_profiles`` 策略档案；``distilly/`` 目录保留给人工 / 离线
+        高质量产物（离线优先级更高），自动产物不去占用那个通道。
+        返回 ``{"ok", "skipped", "failed"}`` 计数。
+        """
+        if not self.enabled():
+            return {"ok": 0, "skipped": 0, "failed": 0}
+        roster = await self.roster()
+        floor = int(self._config.distill_min_interactions)
+        stats = {"ok": 0, "skipped": 0, "failed": 0}
+        for member in roster.get("members") or []:
+            sender_id = str(member.get("sender_id") or "").strip()
+            if not sender_id:
+                continue
+            if int(member.get("events") or 0) < floor:
+                stats["skipped"] += 1
+                continue
+            try:
+                result = await self.distill(sender_id)
+            except Exception:  # noqa: BLE001 - 单个群友失败不拖垮整批
+                stats["failed"] += 1
+                continue
+            if result.get("ok"):
+                stats["ok"] += 1
+            else:
+                stats["failed"] += 1
+        return stats
+
     def _load_distilled(self, sender_id: str) -> dict[str, Any] | None:
         if self._data_dir is None:
             return None

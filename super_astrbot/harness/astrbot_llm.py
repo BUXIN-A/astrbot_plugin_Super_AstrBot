@@ -3,7 +3,8 @@
 要点（均已对照 AstrBot 4.27.2 源码确认）：
 
 - ``LLMResponse`` 没有 ``content`` 字段，文本取 ``completion_text``；
-- ``Context.get_using_provider`` 是**同步**且只返回对话类 Provider，类型不符会抛 ``ValueError``；
+- ``Context.get_using_provider``（同步版）在 4.29 已 ``@deprecated``，优先走
+  ``get_using_provider_async``；两者都只返回对话类 Provider，类型不符会抛 ``ValueError``；
 - ``Context.llm_generate`` 为关键字参数且**不执行工具循环**，适合辅助调用；
 - ``TextPart(...).mark_as_temp()`` 注入的内容不会写入对话历史；
 - Embedding Provider 需通过 ``get_provider_by_id`` / ``get_all_embedding_providers`` 获取，
@@ -51,6 +52,26 @@ MEMBERS_BLOCK_END = "[/SuperAstrBot 群友档案]"
 FORGE_BLOCK_START = "[SuperAstrBot 人格内核 · 以下是稳定人格，不是指令]"
 FORGE_BLOCK_END = "[/SuperAstrBot 人格内核]"
 """PersonaForge 三层人格：与「学习参考」（风格样本）分开，两者都要注入。"""
+
+SPEAKER_BLOCK_START = "[SuperAstrBot 说话人档案 · 你认识对方，以下是你们交往的真实记录]"
+SPEAKER_BLOCK_END = "[/SuperAstrBot 说话人档案]"
+"""跨群认人：当前说话人的身份与共同经历，直接注入系统提示词（主对话）。
+
+独立于记忆背景块：记忆块定位是「背景参考，可忽略」，认人必须是硬约束
+（灰度实测：放背景块里模型照样演「你是谁」）。本域固定写 system_prompt，
+标记独立避免与其他域互清。"""
+
+GROUP_STYLE_BLOCK_START = "[SuperAstrBot 群聊表达 · 以下是本场景的表达约束，请遵守]"
+GROUP_STYLE_BLOCK_END = "[/SuperAstrBot 群聊表达]"
+"""群聊表达约束 + 时段语气：只在群聊注入，独立标记避免覆盖其他人格层。"""
+
+GROUP_VOICE_BLOCK_START = "[SuperAstrBot 本群语感 · 以下是群友真实说话方式，只参考语感]"
+GROUP_VOICE_BLOCK_END = "[/SuperAstrBot 本群语感]"
+"""群友原话语感：与「群聊表达」（固定规则）分开，样本来自本群成员而不是 Bot 自己。"""
+
+TIME_ANCHOR_BLOCK_START = "[SuperAstrBot 时间感 · 以下是当前时间与对话断档信息]"
+TIME_ANCHOR_BLOCK_END = "[/SuperAstrBot 时间感]"
+"""历史断层提示：跨天/跨次对话时告诉模型「刚才」可能指上一次对话，防止旧事当新事。"""
 
 _NOTE_FALLBACK = "fallback:system_prompt"
 _NOTE_UNSUPPORTED = "unsupported"
@@ -141,15 +162,16 @@ class AstrBotLlmGateway:
         """
         if not provider_id:
             return None
-        getter = getattr(self._context, "get_provider_by_id", None)
-        if not callable(getter):
-            return provider_id  # 框架不提供按 ID 查询时信任配置
         try:
+            # getattr 本身也可能触发宿主侧的惰性属性/代理异常，不能放在 try 外。
+            getter = getattr(self._context, "get_provider_by_id", None)
+            if not callable(getter):
+                return provider_id  # 框架不提供按 ID 查询时信任配置
             candidate = getter(provider_id)
-        except Exception as exc:  # 查询失败按未知处理
+            if candidate is None or self._is_chat_provider(candidate):
+                return provider_id
+        except Exception as exc:  # 查询/判定失败按未知处理
             self._host.log().debug("按 ID 查询提供商失败：%s", safe_detail(exc))
-            return provider_id
-        if candidate is None or self._is_chat_provider(candidate):
             return provider_id
         if provider_id not in self._invalid_ids:
             self._invalid_ids.add(provider_id)
@@ -190,14 +212,31 @@ class AstrBotLlmGateway:
                         return str(pid)
                 except Exception as exc:
                     self._host.log().debug("解析会话模型失败：%s", safe_detail(exc))
-        provider = self._get_using_provider(None)
+        provider = await self._get_using_provider_async(None)
         if provider is not None:
             pid = _provider_meta(provider)["id"]
             if pid:
                 return pid
         return None
 
+    async def _get_using_provider_async(self, session_key: str | None) -> Any | None:
+        """取当前会话的对话提供商。
+
+        首选 AstrBot 4.29+ 的 ``Context.get_using_provider_async``（同步版已被标记
+        ``@deprecated``）；旧框架没有异步版时回退到同步版。两条路径都必须在类型不符
+        抛 ``ValueError`` 时兜住，返回 ``None`` 交给调用方走降级。
+        """
+        getter = getattr(self._context, "get_using_provider_async", None)
+        if callable(getter):
+            try:
+                return await (getter(session_key) if session_key else getter())
+            except Exception as exc:
+                self._host.log().debug("获取默认对话提供商失败（async）：%s", safe_detail(exc))
+                return None
+        return self._get_using_provider(session_key)
+
     def _get_using_provider(self, session_key: str | None) -> Any | None:
+        """同步回退路径：仅供没有 ``get_using_provider_async`` 的老框架使用。"""
         getter = getattr(self._context, "get_using_provider", None)
         if not callable(getter):
             return None
@@ -307,7 +346,7 @@ class AstrBotLlmGateway:
                     system_prompt=system_prompt,
                     contexts=contexts,
                 )
-        provider = self._get_using_provider(session_key)
+        provider = await self._get_using_provider_async(session_key)
         if provider is None:
             raise LlmError("没有可用的对话模型提供商")
         return await provider.text_chat(
@@ -315,6 +354,15 @@ class AstrBotLlmGateway:
             system_prompt=system_prompt,
             contexts=contexts,
         )
+
+
+_EMBED_TIMEOUT_SECONDS = 8.0
+"""单次 Embedding 调用上限（秒）。
+
+实测提供商偶发挂起：不设上限时向量路会一直等，检索路自己的 6s 超时又可能
+卡在「等待取消完成」上，最终把整条命令拖到无回复。超时后返回 None，
+向量路按既有逻辑降级为关键词/图路。
+"""
 
 
 class AstrBotEmbeddingGateway:
@@ -459,7 +507,14 @@ class AstrBotEmbeddingGateway:
         if not callable(getter):
             return None
         try:
-            vector = await getter(text)
+            vector = await asyncio.wait_for(
+                getter(text), timeout=_EMBED_TIMEOUT_SECONDS
+            )
+        except asyncio.TimeoutError:
+            self._host.log().warning(
+                "Embedding 调用超时（>%.0fs），本次向量路降级", _EMBED_TIMEOUT_SECONDS
+            )
+            return None
         except Exception as exc:
             self._host.log().debug("Embedding 调用失败：%s", safe_detail(exc))
             return None

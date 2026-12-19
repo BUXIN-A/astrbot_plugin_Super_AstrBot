@@ -423,7 +423,7 @@ def test_memory_body_renders_episode_as_paragraph_block() -> None:
     episode = MemoryItem(
         id=1,
         kind="episode",
-        content="这几天群里基本是零中二鸟在主聊。2026-08-29 他一边收玉米一边啰嗦。\n我就安静地陪在群里。",
+        content="这几天群里基本是测试者在主聊。2026-08-29 他一边整理资料一边说话。\n我就安静地陪在群里。",
         source="reflection",
         created_at=1_700_000_000.0,
     )

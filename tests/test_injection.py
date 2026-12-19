@@ -68,6 +68,19 @@ def test_retrieval_scopes_include_global() -> None:
     assert len(global_only) == 1
 
 
+def test_retrieval_scopes_include_current_user_scope() -> None:
+    """对话链路传入说话人 user 作用域：user 域存量记忆在 session/global 下也要并集召回。"""
+    session = MemoryScope.for_session("aiocqhttp:group:1")
+    user = MemoryScope.for_user("u-42")
+
+    scopes = retrieval_scopes(session, user=user)
+    assert [item.key for item in scopes] == [session.key, user.key, "global:*"]
+
+    # 非 USER 类型的参数被忽略；active 已是 user 时不重复追加
+    assert retrieval_scopes(session, user=session) == retrieval_scopes(session)
+    assert retrieval_scopes(user, user=user) == (user, MemoryScope.global_scope())
+
+
 def test_scope_parse_falls_back_to_default() -> None:
     assert ScopeType.parse("USER") is ScopeType.USER
     assert ScopeType.parse("不认识") is ScopeType.SESSION
@@ -78,20 +91,29 @@ def test_injector_writes_and_clears_without_accumulation() -> None:
     injector = AstrBotInjector(_NullHost())
     request = SimpleNamespace(extra_user_content_parts=[], system_prompt="基础提示")
 
+    def blob() -> str:
+        """注入落点环境无关：优先临时内容块（真实 astrbot 环境），
+        不可用时回退 system_prompt（无框架环境）——两通道都算「注入成功」。"""
+        parts = getattr(request, "extra_user_content_parts", None) or []
+        texts = [str(getattr(part, "text", part)) for part in parts]
+        if any(MEMORY_BLOCK_START in text for text in texts):
+            return "\n".join(texts)
+        return str(getattr(request, "system_prompt", ""))
+
     first = injector.inject(request, ["- 记忆A"])
     assert first.applied is True
-    assert MEMORY_BLOCK_START in request.system_prompt
+    assert MEMORY_BLOCK_START in blob()
 
     # 第二次注入应先清理上一次，绝不能累积
     second = injector.inject(request, ["- 记忆B"])
     assert second.applied is True
-    assert request.system_prompt.count(MEMORY_BLOCK_START) == 1
-    assert "记忆A" not in request.system_prompt
-    assert "记忆B" in request.system_prompt
+    assert blob().count(MEMORY_BLOCK_START) == 1
+    assert "记忆A" not in blob()
+    assert "记忆B" in blob()
 
     removed = injector.clear(request)
     assert removed >= 1
-    assert MEMORY_BLOCK_START not in request.system_prompt
+    assert MEMORY_BLOCK_START not in blob()
     assert request.system_prompt.strip() == "基础提示"
 
 
@@ -166,7 +188,10 @@ def test_injector_verifies_parts_and_falls_back_when_ignored(monkeypatch: Any) -
 def test_injector_reports_failure_in_strict_mode() -> None:
     """配置要求只走临时内容块、宿主又不支持时：明确失败，而不是假装注入成功。"""
     injector = AstrBotInjector(_NullHost())
-    request = SimpleNamespace(extra_user_content_parts=[], system_prompt="")
+    # 不提供 extra_user_content_parts（或非列表）→ 临时内容块通道不可用。
+    # 环境无关：真实 astrbot 环境里 TextPart 符号存在，只有缺通道本身才能
+    # 触发 strict 模式的「明确失败」分支。
+    request = SimpleNamespace(system_prompt="")
 
     result = injector.inject(request, ["- 记忆A"], prefer="extra_user_content")
 

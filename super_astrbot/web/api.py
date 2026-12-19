@@ -48,8 +48,21 @@ Handler = Callable[[], Awaitable[Any]]
 
 _ALLOWED_MEMORY_STATUS = {"active", "buffered", "pending", "archived", "forgotten"}
 
+_ALLOWED_MEMORY_KINDS = {"episode", "fact", "insight", "journal", "preference"}
+
+_ALLOWED_MEMORY_TIERS = {"core", "recall", "archive"}
+
 _INLINE_BACKUP_LIMIT = 24 * 1024 * 1024
 """回退通道（base64 内联）的体积上限：超过就只落盘并提示路径，避免把面板拖死。"""
+
+_MAX_JSON_UPLOAD_BYTES = 64 * 1024 * 1024
+"""配置 / 记忆 / 现实桥导入的 JSON 体积上限：超过直接 413，避免大包把进程内存打满。"""
+
+_MAX_BACKUP_UPLOAD_BYTES = 256 * 1024 * 1024
+"""备份包导入的体积上限（压缩后）：对照 ``backup.MAX_TOTAL_UNCOMPRESSED`` 再挡一道。"""
+
+_MAX_METRICS = 20
+"""监控接口单次可查询的指标名上限：上千个指标串行查询会长时间占住全局库锁。"""
 
 
 def register_web_apis(context: Any, app: Any) -> None:
@@ -204,6 +217,13 @@ def _bool_param(name: str, default: bool) -> bool:
     if token == "":
         return default
     return token not in {"0", "false", "no", "off"}
+
+
+def _payload_bool(value: Any) -> bool:
+    """JSON 请求体里的布尔：字符串 "false"/"0"/"no"/"off" 一律按假处理。"""
+    if isinstance(value, str):
+        return value.strip().lower() not in {"", "0", "false", "no", "off"}
+    return bool(value)
 
 
 def _ok(data: Any) -> Any:
@@ -395,19 +415,45 @@ async def _read_json_upload() -> tuple[Any, Any]:
     """读取上传的 UTF-8 JSON 文件。
 
     返回 ``(data, None)``；失败时返回 ``(None, error_response)``，调用方直接返回该错误。
+
+    兼容两种传输方式（均接受本插件导出的完整信封或裸配置对象）：
+
+    1. multipart 文件上传：字段名固定为 ``file``（插件页 bridge / Dashboard 转发走这条）；
+    2. 纯 JSON 请求体：老版本 AstrBot 宿主在转发插件页上传时可能不以 multipart
+       ``file`` 字段送达，退化为直接解析请求体，避免无差别报「缺少文件字段 file」。
     """
     files = await request.files()
     upload = files.get("file") if isinstance(files, dict) else None
-    if upload is None:
-        return None, error_response("缺少文件字段 file")
+    if upload is not None:
+        try:
+            raw_bytes = await upload.read()
+        except Exception as exc:  # noqa: BLE001
+            return None, error_response(f"读取上传文件失败：{exc}")
+        if len(raw_bytes) > _MAX_JSON_UPLOAD_BYTES:
+            return None, error_response(
+                f"上传文件 {len(raw_bytes) / 1048576:.1f}MB 超过上限 "
+                f"{_MAX_JSON_UPLOAD_BYTES // 1048576}MB，已拒绝",
+                status_code=413,
+            )
+        try:
+            raw = raw_bytes.decode("utf-8")
+        except UnicodeDecodeError:
+            return None, error_response("文件必须是 UTF-8 编码的 JSON")
+        try:
+            return json.loads(raw), None
+        except ValueError:
+            return None, error_response("JSON 解析失败")
+
+    # 回退：直接读取 JSON 请求体（不含 multipart 字段 file 时）。
     try:
-        raw = (await upload.read()).decode("utf-8")
-    except UnicodeDecodeError:
-        return None, error_response("文件必须是 UTF-8 编码的 JSON")
-    try:
-        return json.loads(raw), None
-    except ValueError:
-        return None, error_response("JSON 解析失败")
+        body = await request.json()
+    except Exception:  # noqa: BLE001 - 非 JSON 体（如空 body / 错误 Content-Type）
+        body = None
+    if body is None:
+        return None, error_response("缺少文件字段 file（或未提供 JSON 配置体）")
+    if not isinstance(body, dict):
+        return None, error_response("JSON 配置必须是对象")
+    return body, None
 
 
 def _config_import(app: Any) -> Handler:
@@ -688,6 +734,9 @@ def _memories(app: Any) -> Handler:
         offset = _int_param("offset", 0, low=0, high=1_000_000)
         keyword = _str_param("keyword").strip()
         kind = _str_param("kind").strip()
+        # kind 白名单：非法值会让筛选静默返回空列表，看起来像「数据丢了」。
+        if kind and kind not in _ALLOWED_MEMORY_KINDS:
+            kind = ""
         status = _str_param("status", "active").strip().lower()
         # "all" 是面板「全部」的哨兵值（空串会被前端 cleanParams 丢弃，不能用作哨兵）。
         # 「全部」= 全部正式记忆：排除缓冲（原始聊天碎片不是记忆，有独立的「缓冲」筛选）；
@@ -701,6 +750,10 @@ def _memories(app: Any) -> Handler:
         sort = _str_param("sort", DEFAULT_MEMORY_SORT).strip()
         if sort not in MEMORY_SORT_OPTIONS:
             sort = DEFAULT_MEMORY_SORT
+        sender_id = _str_param("sender_id").strip()
+        tier = _str_param("tier").strip().lower()
+        if tier and tier not in _ALLOWED_MEMORY_TIERS:
+            tier = ""
 
         try:
             items = await memory.list_all(
@@ -710,10 +763,17 @@ def _memories(app: Any) -> Handler:
                 status=status,
                 exclude_status=exclude_status,
                 kind=kind,
+                sender_id=sender_id,
+                tier=tier,
                 sort=sort,
             )
             total = await memory.count_filtered(
-                status=status, exclude_status=exclude_status, kind=kind, keyword=keyword
+                status=status,
+                exclude_status=exclude_status,
+                kind=kind,
+                keyword=keyword,
+                sender_id=sender_id,
+                tier=tier,
             )
         except Exception as exc:
             return error_response(f"读取记忆失败：{exc}")
@@ -726,6 +786,8 @@ def _memories(app: Any) -> Handler:
                 "limit": limit,
                 "status": status,
                 "kind": kind,
+                "sender_id": sender_id,
+                "tier": tier,
                 "keyword": keyword,
                 "sort": sort,
                 "sorts": list(MEMORY_SORT_OPTIONS),
@@ -767,7 +829,8 @@ def _memory_update(app: Any) -> Handler:
         if not content:
             return error_response("内容不能为空")
         try:
-            result = await app.panel_memory_update(memory_id, content)
+            # 整份 payload 交给面板层：正文 + 可选状态 / 类型 / 重要度 / 置信度 / 标签
+            result = await app.panel_memory_update(memory_id, {**payload, "content": content})
         except Exception as exc:  # noqa: BLE001
             return error_response(f"保存记忆失败：{exc}")
         if not result.get("ok"):
@@ -1072,58 +1135,127 @@ def _persona(app: Any) -> Handler:
 
 def _graph(app: Any) -> Handler:
     async def handler() -> Any:
-        service = app.graph_service
-        if service is None:
-            return _not_ready()
-
         umo = _str_param("umo").strip()
+        layer = _str_param("layer", "tkg").strip().lower()
         limit_nodes = _int_param("limit_nodes", 120, low=10, high=300)
         limit_edges = _int_param("limit_edges", 240, low=10, high=600)
         raw_memory_id = request.query.get("memory_id", None, type=int)
 
+        # 图层选择：tkg（时序图谱，默认）/ cooccur（共现图谱）。
+        # TKG 服务未装配（latrace 关闭）时静默回退共现图层——
+        # 面板图层选择器从此不再是死控件。
+        want_tkg = layer != "cooccur" and app.tkg_service is not None
+
         try:
             if raw_memory_id is not None:
-                data = await service.memory_subgraph(
+                if app.graph_service is None:
+                    return _not_ready()
+                data = await app.graph_service.memory_subgraph(
                     int(raw_memory_id), limit_nodes=limit_nodes, limit_edges=limit_edges
                 )
-            else:
+                stats = await app.graph_service.stats()
+                source = "cooccur"
+            elif want_tkg:
                 scope = MemoryScope.for_session(umo) if umo else None
-                data = await service.snapshot(
+                data = await app.tkg_service.snapshot(
                     scope=scope, limit_nodes=limit_nodes, limit_edges=limit_edges
                 )
-            stats = await service.stats()
+                stats = await app.tkg_service.stats()
+                source = "tkg"
+            else:
+                if app.graph_service is None:
+                    return _not_ready()
+                scope = MemoryScope.for_session(umo) if umo else None
+                data = await app.graph_service.snapshot(
+                    scope=scope, limit_nodes=limit_nodes, limit_edges=limit_edges
+                )
+                stats = await app.graph_service.stats()
+                source = "cooccur"
         except Exception as exc:
             return error_response(f"读取图谱失败：{exc}")
 
-        nodes = [
-            {
-                "id": row.get("id"),
-                "label": row.get("name") or row.get("canonical_name") or "",
-                "name": row.get("name"),
-                "canonical_name": row.get("canonical_name"),
-                "entity_type": row.get("entity_type"),
-                "scope": f"{row.get('scope_type')}:{row.get('scope_id')}",
-                "weight": round(float(row.get("weight") or 0.0), 4),
-                "evidence": row.get("evidence"),
-                "degree": row.get("degree", 0),
+        if source == "tkg":
+            # TKG 快照 → 前端统一契约：补 degree、把 src_id/dst_id 映射为
+            # src_entity_id/dst_entity_id，并透出 last_seen/mentions/valid_from
+            # （散点渲染的标签优先级与关系时间线配色要用）。
+            degrees: dict[int, int] = {}
+            for edge in data.get("edges") or []:
+                for key in ("src_id", "dst_id"):
+                    node_id = int(edge.get(key) or 0)
+                    if node_id > 0:
+                        degrees[node_id] = degrees.get(node_id, 0) + 1
+            nodes = [
+                {
+                    "id": row.get("id"),
+                    "label": row.get("name") or row.get("canonical") or "",
+                    "name": row.get("name"),
+                    "canonical_name": row.get("canonical"),
+                    "entity_type": row.get("entity_type") or "topic",
+                    "scope": row.get("scope") or "",
+                    "weight": round(float(row.get("weight") or 0.0), 4),
+                    "evidence": row.get("evidence") or "",
+                    "degree": degrees.get(int(row.get("id") or 0), 0),
+                    "mentions": int(row.get("mentions") or 0),
+                    "last_seen": float(row.get("last_seen") or 0.0),
+                    "sender_id": row.get("sender_id") or "",
+                }
+                for row in data.get("nodes") or []
+            ]
+            edges = [
+                {
+                    "id": row.get("id"),
+                    "src_entity_id": row.get("src_id"),
+                    "dst_entity_id": row.get("dst_id"),
+                    "relation": row.get("relation"),
+                    "weight": round(float(row.get("weight") or 0.0), 4),
+                    "confidence": round(float(row.get("confidence") or 0.0), 4),
+                    "valid_from": float(row.get("valid_from") or 0.0),
+                    "evidence": row.get("evidence") or "",
+                }
+                for row in data.get("edges") or []
+            ]
+            stats_out = {
+                "entities": int(stats.get("nodes") or 0),
+                "relations": int(stats.get("edges") or 0),
+                "scopes": 0,
+                "recent": int(stats.get("recent") or 0),
+                "senders": int(stats.get("senders") or 0),
             }
-            for row in data.get("nodes") or []
-        ]
-        edges = [
-            {
-                "id": row.get("id"),
-                "src_entity_id": row.get("src_entity_id"),
-                "dst_entity_id": row.get("dst_entity_id"),
-                "relation": row.get("relation"),
-                "weight": round(float(row.get("weight") or 0.0), 4),
-                "confidence": round(float(row.get("confidence") or 0.0), 4),
-            }
-            for row in data.get("edges") or []
-        ]
+            enabled = bool(app.capabilities.get("latrace.enabled", False))
+        else:
+            nodes = [
+                {
+                    "id": row.get("id"),
+                    "label": row.get("name") or row.get("canonical_name") or "",
+                    "name": row.get("name"),
+                    "canonical_name": row.get("canonical_name"),
+                    "entity_type": row.get("entity_type"),
+                    "scope": f"{row.get('scope_type')}:{row.get('scope_id')}",
+                    "weight": round(float(row.get("weight") or 0.0), 4),
+                    "evidence": row.get("evidence"),
+                    "degree": row.get("degree", 0),
+                }
+                for row in data.get("nodes") or []
+            ]
+            edges = [
+                {
+                    "id": row.get("id"),
+                    "src_entity_id": row.get("src_entity_id"),
+                    "dst_entity_id": row.get("dst_entity_id"),
+                    "relation": row.get("relation"),
+                    "weight": round(float(row.get("weight") or 0.0), 4),
+                    "confidence": round(float(row.get("confidence") or 0.0), 4),
+                }
+                for row in data.get("edges") or []
+            ]
+            stats_out = dict(stats)
+            enabled = bool(app.capabilities.get("graph.enabled", False))
+
         return _ok(
             {
-                "enabled": app.capabilities.get("graph.enabled", False),
-                "stats": stats,
+                "layer": source,
+                "enabled": enabled,
+                "stats": stats_out,
                 "nodes": nodes,
                 "edges": edges,
                 "truncated": bool(data.get("truncated")),
@@ -1145,9 +1277,12 @@ def _monitor(app: Any) -> Handler:
         # 只提供小时/天两种粒度：更细的粒度由内存桶实时值承担。
         bucket = 86400 if (raw_bucket or 3600) >= 86400 else 3600
         raw_metrics = _str_param("metrics")
-        metrics = [item.strip() for item in raw_metrics.split(",") if item.strip()] or list(
-            CORE_METRICS
-        )
+        metrics: list[str] = []
+        for item in raw_metrics.split(","):
+            name = item.strip()
+            if name and name not in metrics:
+                metrics.append(name)
+        metrics = metrics[:_MAX_METRICS] or list(CORE_METRICS)
 
         try:
             window = await service.overview(hours=range_hours)
@@ -1436,15 +1571,26 @@ def _backup_import(app: Any) -> Handler:
                 payload = {}
             mode = str(payload.get("mode") or mode)
             if "dry_run" in payload:
-                dry_run = bool(payload.get("dry_run"))
+                dry_run = _payload_bool(payload.get("dry_run"))
             encoded = payload.get("content_b64")
             if isinstance(encoded, str) and encoded.strip():
+                if len(encoded) > _MAX_BACKUP_UPLOAD_BYTES * 4 // 3 + 4:
+                    return error_response(
+                        f"备份包超过上限 {_MAX_BACKUP_UPLOAD_BYTES // 1048576}MB，已拒绝",
+                        status_code=413,
+                    )
                 try:
                     raw = base64.b64decode(encoded, validate=True)
                 except (ValueError, binascii.Error):
                     return error_response("content_b64 不是合法的 base64")
         if not raw:
             return error_response("缺少备份包内容（multipart 字段 file 或 JSON 字段 content_b64）")
+        if len(raw) > _MAX_BACKUP_UPLOAD_BYTES:
+            return error_response(
+                f"备份包 {len(raw) / 1048576:.1f}MB 超过上限 "
+                f"{_MAX_BACKUP_UPLOAD_BYTES // 1048576}MB，已拒绝",
+                status_code=413,
+            )
 
         try:
             result = await app.panel_backup_import(raw, mode=mode, dry_run=dry_run)
@@ -1575,9 +1721,16 @@ def _member_strategy(app: Any) -> Handler:
         if request.method.upper() == "POST":
             payload: dict[str, Any] = await request.json(default={}) or {}
         else:
+            action = _str_param("action", "get").strip() or "get"
+            # GET 不得产生副作用：历史上 ?action=delete 会真的删数据（爬虫/预取即可触发）。
+            if action.lower() != "get":
+                return error_response(
+                    "GET 只支持 action=get；保存 / 删除 / 蒸馏请使用 POST",
+                    status_code=405,
+                )
             payload = {
                 "sender_id": _str_param("sender_id").strip(),
-                "action": _str_param("action", "get").strip() or "get",
+                "action": "get",
             }
         try:
             result = await panel.member_strategy(app, payload)

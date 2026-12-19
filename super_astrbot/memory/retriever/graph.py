@@ -40,16 +40,22 @@ class GraphRetriever:
             return []
 
         total = len(expanded)
-        peak = max((weight for _, weight in expanded), default=0.0)
+        peak = max((weight for _, weight, *_ in expanded), default=0.0)
         candidates: list[Candidate] = []
-        for index, (memory_id, weight) in enumerate(expanded):
+        for index, entry in enumerate(expanded):
+            memory_id, weight = entry[0], entry[1]
+            via = str(entry[2]) if len(entry) > 2 else ""
             relevance = weight / peak if peak > 0 else 1.0 - index / total
+            note: dict[str, float | str] = {"route": self.name}
+            if via:
+                note["via"] = via
             candidates.append(
                 Candidate(
                     memory_id=int(memory_id),
                     rank=index,
                     relevance=round(min(1.0, max(0.0, relevance)), 6),
                     route=self.name,
+                    note=note,
                 )
             )
         return candidates

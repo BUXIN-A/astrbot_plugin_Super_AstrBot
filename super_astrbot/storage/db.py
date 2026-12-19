@@ -105,6 +105,8 @@ class Database:
         self._conn: sqlite3.Connection | None = None
         self._lock = asyncio.Lock()
         self._fts_available = False
+        self._conn_broken = False
+        """连接是否已不可信（事务提交/回滚失败后置位）：置位后一律显式报错而不是静默丢写。"""
 
     # ------------------------------------------------------------------ #
     # 属性
@@ -123,15 +125,34 @@ class Database:
     # ------------------------------------------------------------------ #
 
     async def connect(self) -> None:
-        if self._conn is not None:
+        if self._conn is not None and not self._conn_broken:
             return
+        if self._conn is not None:
+            # 上次事务提交/回滚失败，连接状态不可信：先关掉再重开，不要复用。
+            try:
+                await asyncio.to_thread(self._conn.close)
+            except sqlite3.Error as exc:
+                self._warn("重建连接前关闭旧连接失败：%s", safe_detail(exc))
+            self._conn = None
+        self._conn_broken = False
         self._path.parent.mkdir(parents=True, exist_ok=True)
         try:
             conn = await asyncio.to_thread(self._open_sync)
         except sqlite3.Error as exc:
             raise StorageError(f"打开数据库失败：{safe_detail(exc)}") from exc
         self._conn = conn
-        await self.migrate()
+        try:
+            await self.migrate()
+        except StorageError:
+            raise
+        except Exception as exc:
+            # 迁移抛裸 sqlite3.Error 会穿透「只捕 StorageError」的调用方；失败后连接也不能留着。
+            try:
+                await asyncio.to_thread(conn.close)
+            except sqlite3.Error:
+                pass
+            self._conn = None
+            raise StorageError(f"数据库迁移失败：{safe_detail(exc)}") from exc
 
     def _open_sync(self) -> sqlite3.Connection:
         conn = sqlite3.connect(str(self._path), check_same_thread=False, timeout=5.0)
@@ -165,6 +186,8 @@ class Database:
     def _require_conn(self) -> sqlite3.Connection:
         if self._conn is None:
             raise StorageError("数据库尚未连接")
+        if self._conn_broken:
+            raise StorageError("数据库连接已不可用（上次事务提交/回滚失败），请重载插件重建连接")
         return self._conn
 
     async def execute(self, sql: str, params: Sequence[Any] = ()) -> ExecuteResult:
@@ -271,6 +294,15 @@ class Database:
                 usable = tuple(name for name in columns if name in row)
                 if usable:
                     groups.setdefault(usable, []).append([row[name] for name in usable])
+            if rows and not groups:
+                # 行与当前表列完全对不上（跨大版本 schema）：覆盖模式下不能「先清后零写入」。
+                self._warn("恢复跳过表 %s：备份行与当前表列完全不匹配", table)
+                continue
+            if not replace and any(
+                usable != tuple(columns) and "id" in usable for usable in groups
+            ):
+                # 部分列恢复：先按 id 合并现值，避免缺失列落回默认值（forgotten 复活）。
+                groups = await self._merge_partial_groups(table, columns, groups)
             for usable, values in groups.items():
                 pending.append((table, usable, values))
             written.setdefault(table, 0)
@@ -292,6 +324,43 @@ class Database:
                 written[table] += len(values)
         return written
 
+    async def _merge_partial_groups(
+        self,
+        table: str,
+        columns: Sequence[str],
+        groups: dict[tuple[str, ...], list[list[Any]]],
+    ) -> dict[tuple[str, ...], list[list[Any]]]:
+        """把「部分列」分组按主键合并成整行（合并模式专用）。
+
+        直接 ``INSERT OR REPLACE`` 部分列会让未提供的列落回表默认值——
+        ``forgotten`` 的记忆会因此「复活」成 ``active``。这里先用既有导出方法
+        读出现值（不新增 SQL 文本），与备份行合并后再整行写回；库里不存在的新行
+        仍按可用列插入（沿用默认值）。
+        """
+        full = tuple(columns)
+        partial = [usable for usable in groups if usable != full and "id" in usable]
+        if not partial:
+            return groups
+        current_rows = await self.dump_table(table)
+        by_id = {
+            int(row["id"]): row for row in current_rows if isinstance(row.get("id"), int)
+        }
+        for usable in partial:
+            id_index = usable.index("id")
+            leftovers: list[list[Any]] = []
+            for row_values in groups[usable]:
+                raw_id = row_values[id_index]
+                current = by_id.get(raw_id) if isinstance(raw_id, int) else None
+                if current is None:
+                    leftovers.append(list(row_values))
+                    continue
+                merged = {**current, **dict(zip(usable, row_values))}
+                groups.setdefault(full, []).append([merged.get(name) for name in columns])
+            groups.pop(usable, None)
+            if leftovers:
+                groups[usable] = leftovers
+        return groups
+
     def _require_table_name(self, table: str) -> None:
         """表名只允许 ``[A-Za-z_][A-Za-z0-9_]*``：PRAGMA 无法参数化，必须自行校验。"""
         if not self._TABLE_NAME_RE.match(str(table or "")):
@@ -310,10 +379,25 @@ class Database:
                 try:
                     await tx.execute("ROLLBACK")
                 except Exception as exc:
-                    self._warn("事务回滚失败：%s", safe_detail(exc))
+                    self._conn_broken = True
+                    self._warn("事务回滚失败，连接已标记不可用：%s", safe_detail(exc))
                 raise
             else:
-                await tx.execute("COMMIT")
+                try:
+                    await tx.execute("COMMIT")
+                except Exception as exc:
+                    # COMMIT 失败后 SQLite 会让事务保持活跃：不强制回滚的话，后续
+                    # autocommit 写入会悄悄并入这个僵事务，close() 时整体回滚——
+                    # 全程没有任何报错，表现为「写入静默丢失」。
+                    try:
+                        await tx.execute("ROLLBACK")
+                    except Exception as rollback_exc:
+                        self._conn_broken = True
+                        self._warn(
+                            "事务提交失败且回滚亦失败，连接已标记不可用：%s",
+                            safe_detail(rollback_exc),
+                        )
+                    raise StorageError(f"事务提交失败：{safe_detail(exc)}") from exc
 
     # ------------------------------------------------------------------ #
     # 迁移
@@ -335,7 +419,10 @@ class Database:
 
         pending = [item for item in MIGRATIONS if item.version > current]
         if pending:
-            await self.backup()
+            backed = await self.backup()
+            if backed is None and self._path.exists():
+                # 结构变更前必须有一份可用备份，否则失败后无法回退。
+                raise StorageError("迁移前数据库备份失败，已中止迁移（避免不可回滚的结构变更）")
             for item in pending:
                 await self._apply_migration(item)
             self._info("数据库迁移完成：%s → %s", current, CURRENT_VERSION)
@@ -363,19 +450,22 @@ class Database:
             self._warn("FTS5 不可用，关键词检索将降级为 LIKE：%s", safe_detail(exc))
 
     async def backup(self) -> Path | None:
-        """备份数据库文件，返回备份路径（失败返回 None，不阻断迁移）。"""
-        if not self._path.exists():
+        """备份数据库文件，返回备份路径（失败返回 None，由调用方决定是否中止）。
+
+        走 SQLite 在线备份 API（``snapshot_to``）而不是 ``shutil.copy2``：WAL 模式下
+        直接拷主文件会拷到「已提交内容还留在 WAL」的中间态，恢复出来是旧快照。
+        """
+        if self._conn is None or not self._path.exists():
             return None
         stamp = time.strftime("%Y%m%d-%H%M%S")
         target = self._path.with_name(f"{self._path.name}.bak-{stamp}")
-        try:
-            await asyncio.to_thread(shutil.copy2, self._path, target)
-            await self._prune_backups()
-            self._info("数据库已备份：%s", target.name)
-            return target
-        except OSError as exc:
-            self._warn("数据库备份失败：%s", safe_detail(exc))
+        saved = await self.snapshot_to(target)
+        if saved is None:
+            self._warn("数据库备份失败（快照 API 返回空）")
             return None
+        await self._prune_backups()
+        self._info("数据库已备份：%s", target.name)
+        return target
 
     async def snapshot_to(self, target: str | Path) -> Path | None:
         """把当前库**一致性快照**写到 ``target``（导出备份包用）。
@@ -431,8 +521,10 @@ class Database:
         stamp = time.strftime("%Y%m%d-%H%M%S")
         backup = self._path.with_name(f"{self._path.name}.pre-restore-{stamp}")
 
+        replace_error: OSError | None = None
         async with self._lock:
             conn, self._conn = self._conn, None
+            self._conn_broken = False
             if conn is not None:
                 try:
                     await asyncio.to_thread(conn.close)
@@ -447,15 +539,30 @@ class Database:
                 await asyncio.to_thread(shutil.copy2, src, self._path)
             except OSError as exc:
                 await self._restore_file(backup)
-                raise StorageError(f"整库替换失败（已回滚原库）：{safe_detail(exc)}") from exc
+                replace_error = exc
+
+        if replace_error is not None:
+            # 必须在锁外重连：connect() → migrate() → backup()/transaction() 都会再取这把锁，
+            # 持锁重连会直接死锁。重连是必须的——否则 _conn 停在 None，插件全面瘫痪。
+            try:
+                await self.connect()
+            except Exception as reconnect_exc:  # noqa: BLE001
+                self._warn("整库替换失败后重连失败：%s", safe_detail(reconnect_exc))
+            raise StorageError(
+                f"整库替换失败（已回滚原库）：{safe_detail(replace_error)}"
+            ) from replace_error
 
         try:
             await self.connect()
+            await self._ensure_snapshot_version_ok()
         except Exception as exc:
             # 快照打不开（损坏 / schema 高于当前代码）：放回原库，保证插件还能用
             async with self._lock:
                 await self._restore_file(backup)
-            await self.connect()
+            try:
+                await self.connect()
+            except Exception as reconnect_exc:  # noqa: BLE001
+                self._warn("回滚后重连失败：%s", safe_detail(reconnect_exc))
             raise StorageError(f"整库替换后无法打开快照（已回滚原库）：{safe_detail(exc)}") from exc
 
         self._info("整库替换完成：%s → %s（原库备份 %s）", src.name, self._path.name, backup.name)
@@ -476,13 +583,35 @@ class Database:
             self._warn("回滚原库失败（原库仍保留在 %s）：%s", backup, safe_detail(exc))
             return False
 
-    async def _prune_backups(self) -> None:
+    async def _ensure_snapshot_version_ok(self) -> None:
+        """快照 schema 高于当前代码时拒绝使用。
+
+        迁移链只能向前：高版本库里多出来的列本版本不会用，但 ``migrate()`` 也不会回退，
+        后续所有按列名读写的查询都会炸。在「刚打开、还没写任何东西」的窗口内拒绝，
+        才是唯一能干净回滚的时机。
+        """
         try:
-            backups = sorted(
-                self._path.parent.glob(f"{self._path.name}.bak-*"),
-                key=lambda item: item.stat().st_mtime,
-                reverse=True,
+            row = await self.query_one("SELECT COALESCE(MAX(version), 0) AS v FROM schema_version")
+        except StorageError:
+            raise
+        except Exception as exc:  # noqa: BLE001  快照不是本插件库时没有这张表
+            self._warn("无法读取快照 schema 版本：%s", safe_detail(exc))
+            return
+        version = int(row["v"] or 0) if row is not None else 0
+        if version > CURRENT_VERSION:
+            raise StorageError(
+                f"备份包 schema 版本（{version}）高于当前插件（{CURRENT_VERSION}），请先升级插件"
             )
+
+    async def _prune_backups(self) -> None:
+        candidates: list[Path] = []
+        for pattern in (f"{self._path.name}.bak-*", f"{self._path.name}.pre-restore-*"):
+            try:
+                candidates.extend(self._path.parent.glob(pattern))
+            except OSError:
+                continue
+        try:
+            backups = sorted(candidates, key=lambda item: item.stat().st_mtime, reverse=True)
         except OSError:
             return
         for stale in backups[_BACKUP_KEEP:]:

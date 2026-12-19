@@ -15,7 +15,14 @@ from typing import Any, Callable
 from ..harness.protocols import EventView
 from ..spec.scopes import MemoryScope, ScopeType, retrieval_scopes
 from ..storage import ReviewRepository, StyleRepository
-from ..support import half_life_factor, jaccard, normalize_text, tokenize, truncate
+from ..support import (
+    half_life_factor,
+    jaccard,
+    looks_hostile_expression,
+    normalize_text,
+    tokenize,
+    truncate,
+)
 from .config import StyleConfig
 from .prompts import render_style_block
 
@@ -164,6 +171,10 @@ class StyleService:
             return "Bot 回复过短"
         if len(expression) > self._config.max_bot_chars:
             return "Bot 回复过长"
+        if self._config.tone_filter and looks_hostile_expression(expression):
+            # 语气卫生：命令 / 责备 / 反问问责口吻的表达不进样本库，
+            # 否则会被 few-shot 回灌、越模仿越重（见 support.looks_hostile_expression）。
+            return "表达带有命令/责备口吻，不纳入风格样本"
         return ""
 
     # ------------------------------------------------------------------ #

@@ -118,6 +118,8 @@ class MemoryItem:
     sender_id: str = ""
     sender_name: str = ""
     origin_umo: str = ""
+    event_time: float = 0.0
+    """事件实际发生时间（反思产出的记忆=素材里最后一条消息的时刻）；0 表示未知，按 created_at 解读。"""
 
     # --- 检索结果附加（不入库） ---
     score: float = 0.0
@@ -152,6 +154,7 @@ class MemoryItem:
             sender_id=str(_get("sender_id", "") or ""),
             sender_name=str(_get("sender_name", "") or ""),
             origin_umo=str(_get("origin_umo", "") or ""),
+            event_time=_as_float(_get("event_time", 0.0)),
         )
 
 
@@ -179,4 +182,6 @@ class MemoryDraft:
     created_at: float | None = None
     updated_at: float | None = None
     last_access_at: float | None = None
+    event_time: float | None = None
+    """事件实际发生时间（反思素材里最后一条消息的时刻）；None = 与写入时刻一致（采集/手动路径）。"""
     access_count: int | None = None

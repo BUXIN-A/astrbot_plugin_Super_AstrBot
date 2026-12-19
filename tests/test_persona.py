@@ -622,12 +622,13 @@ def test_affinity_decays_toward_baseline(tmp_path: Path) -> None:
             clock=clock,
         )
         await service.observe(_view(), "你真的很厉害")
-        first = await affinities.get("session", UMO, "u1")
+        # 好感度按发送者（user 作用域）累积，不再按会话存储
+        first = await affinities.get("user", "u1", "u1")
         before = float((first or {}).get("score") or 0.0)
 
         clock.advance(86400 * 3)  # 3 个半衰期
         await service.observe(_view(), "今天几点了")  # 中性交互触发写回
-        second = await affinities.get("session", UMO, "u1")
+        second = await affinities.get("user", "u1", "u1")
         await db.close()
         return before, float((second or {}).get("score") or 0.0)
 

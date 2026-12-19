@@ -49,6 +49,7 @@ EXPERIENCE_TYPES: tuple[str, ...] = (
 
 EXPERIENCE_LABELS: dict[str, str] = {
     "conflict": "冲突",
+    "monologue": "内省独白",
     "vulnerability": "坦露脆弱",
     "success": "成功",
     "rejection": "被拒绝",

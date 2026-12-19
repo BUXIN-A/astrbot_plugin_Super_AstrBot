@@ -198,6 +198,18 @@ CAPABILITIES: tuple[Capability, ...] = (
         ),
     ),
     Capability(
+        key="reply_gate.enabled",
+        title="回复门控（攒话/沉默）",
+        domain="group",
+        default=True,
+        depends_on=("basic.enabled",),
+        description=(
+            "被 @ / 私聊时不再「问一句回一句」：先等一个极短的攒话窗口把对方连发的"
+            "几条合并成一次回复；纯表情/废话不接茬，含问句必回，其余闲聊按"
+            " silence_rate 概率沉默。指令（以 / 开头）不受影响。"
+        ),
+    ),
+    Capability(
         key="proactive.enabled",
         title="主动交互",
         domain="proactive",
@@ -378,6 +390,54 @@ CAPABILITIES: tuple[Capability, ...] = (
             "「写回重要度」默认关闭，避免影响既有检索权重（来源 AMBRACE，进程内）。"
         ),
     ),
+    Capability(
+        key="rivermemo.enabled",
+        title="RiverMemo 波浪检索增强",
+        domain="rivermemo",
+        default=True,
+        depends_on=("memory.enabled",),
+        description=(
+            "四嫁接点：感应（EPA 向量重力扭曲）· 分解（残差金字塔二次召回）· "
+            "扩张（图谱/时序图共现扩散）· 重塑（按查询复杂度动态位移权重）。"
+            "各项在 rivermemo.* 配置里独立可关；关闭时检索回到原三因子行为。"
+        ),
+    ),
+    Capability(
+        key="flow.enabled",
+        title="Flow 对话流连续性",
+        domain="flow",
+        default=True,
+        depends_on=("memory.enabled",),
+        description=(
+            "把「同一话题 + 时间窗内」的消息视为一段连续情境（Flow），跨群聊/私聊"
+            "按参与者交集续接；命中 Flow 话题的记忆在召回时小幅加权（来源 VCP Flow）。"
+        ),
+    ),
+    Capability(
+        key="metis.enabled",
+        title="元思考后台巡检",
+        domain="metis",
+        default=True,
+        depends_on=("memory.enabled",),
+        description=(
+            "每日巡检待审积压 / 时序图谱孤立节点 / 记忆冲突，产出建议报告"
+            "（写入 kv_state，只读不改数据）；/sab metis 查看，/sab metis-apply 执行"
+            "（来源 VCP Metis / MemoMaster 思路）。"
+        ),
+    ),
+    Capability(
+        key="splitter.enabled",
+        title="对话分段",
+        domain="splitter",
+        default=False,
+        depends_on=("basic.enabled",),
+        hot_reloadable=True,
+        description=(
+            "把一条长回复拆成几条短消息依次发送，并给出自然的打字停顿。"
+            "只处理纯文本回复；含图片 / 语音 / 表情的回复整条不拆。"
+            "开启后长回复会按句末标点拆成 2-3 条，中间按字数停顿。"
+        ),
+    ),
 )
 
 _BY_KEY: dict[str, Capability] = {item.key: item for item in CAPABILITIES}
@@ -503,6 +563,35 @@ def as_str_tuple(value: Any) -> tuple[str, ...]:
     else:
         items = str(value or "").replace("，", ",").replace("\n", ",").split(",")
     return tuple(str(item).strip() for item in items if str(item).strip())
+
+
+def as_char_tuple(value: Any) -> tuple[str, ...]:
+    """把「按字符切分」的配置规整为字符元组，保留换行符。
+
+    与 :func:`as_str_tuple` 的差异是刻意为之：
+    - ``"\\n"`` 是有效切分符（模型常用换行分行，而不是句号），
+      不能被 ``strip()`` 当作空白吃掉；
+    - 列表项只修剪空格 / 制表 / 回车，换行原样保留；
+    - 字符串写法只按逗号分隔（不再把换行当分隔符），
+      另接受 ``\\n`` / ``\\t`` 转义写法，方便功能页的逗号编辑器保存。
+
+    若用 ``as_str_tuple`` 解析 ``split_chars``，配置里的 ``"\\n"`` 会静默变成
+    空串被丢弃，导致「开了分段但换行回复从不切开」。
+    """
+    if isinstance(value, (list, tuple, set)):
+        items = [str(item) for item in value]
+    else:
+        items = str(value or "").replace("，", ",").split(",")
+    result: list[str] = []
+    for item in items:
+        token = item.strip(" \t\r")
+        if token == "\\n":
+            token = "\n"
+        elif token == "\\t":
+            token = "\t"
+        if token:
+            result.append(token)
+    return tuple(result)
 
 
 def resolve_capabilities(

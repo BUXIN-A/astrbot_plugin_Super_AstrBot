@@ -20,6 +20,7 @@ import time
 from typing import Any, Callable, Mapping
 
 from ..harness.protocols import EventView
+from ..spec.capabilities import as_bool
 from ..support import truncate
 
 SCOPE_GLOBAL = "global"
@@ -118,7 +119,7 @@ class WorldbookService:
                 priority,
                 scope_type,
                 scope_id,
-                1 if payload.get("enabled", True) is not False else 0,
+                1 if as_bool(payload.get("enabled", True), True) else 0,
                 now,
                 now,
             ),
@@ -155,7 +156,11 @@ class WorldbookService:
             scope_id = ""
         priority = _int(patch.get("priority"), int(row["priority"] or 5), low=1, high=100)
         enabled = patch.get("enabled")
-        enabled_flag = int(row["enabled"] or 0) if enabled is None else (1 if enabled else 0)
+        enabled_flag = (
+            int(row["enabled"] or 0)
+            if enabled is None
+            else (1 if as_bool(enabled, bool(row["enabled"])) else 0)
+        )
         await self._db.execute(
             "UPDATE worldbook_entries SET triggers=?, content=?, priority=?, scope_type=?,"
             " scope_id=?, enabled=?, updated_at=? WHERE id=?",

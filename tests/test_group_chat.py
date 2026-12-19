@@ -339,14 +339,18 @@ def test_record_bot_reply_feeds_topic_continuation() -> None:
 
 def test_apply_silent_stops_event() -> None:
     event = FakeEvent(text="你好")
-    apply_group_decision(event, GroupDecision(action="silent", reason="冷却中"))
+    asyncio.run(apply_group_decision(event, GroupDecision(action="silent", reason="冷却中")))
     assert event.stopped is True
     assert event.is_at_or_wake_command is False
 
 
 def test_apply_interject_wakes_event_and_rewrites_text() -> None:
     event = FakeEvent(text="第一条")
-    apply_group_decision(event, GroupDecision(action="interject", text="第一条\n第二条", merged=2))
+    asyncio.run(
+        apply_group_decision(
+            event, GroupDecision(action="interject", text="第一条\n第二条", merged=2)
+        )
+    )
     assert event.stopped is False
     assert event.is_at_or_wake_command is True
     assert event.is_wake is True
@@ -355,7 +359,7 @@ def test_apply_interject_wakes_event_and_rewrites_text() -> None:
 
 def test_apply_reply_leaves_event_untouched() -> None:
     event = FakeEvent(text="你好", at_command=True)
-    apply_group_decision(event, GroupDecision(action="reply", reason="被直接提及"))
+    asyncio.run(apply_group_decision(event, GroupDecision(action="reply", reason="被直接提及")))
     assert event.stopped is False
     assert event.message_str == "你好"
 

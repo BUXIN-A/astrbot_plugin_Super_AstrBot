@@ -16,6 +16,7 @@ from __future__ import annotations
 
 from typing import Any, Mapping
 
+from ..spec.capabilities import as_bool, get_path
 from ..spec.scopes import MemoryScope, ScopeType
 
 _NOT_READY = "该模块未装配（能力未启用或持久层不可用）"
@@ -134,7 +135,19 @@ def _match_summary(item: Any) -> str:
     breakdown = dict(getattr(item, "score_breakdown", {}) or {})
     if not breakdown:
         return "关键词（未指定会话时无打分构成）"
-    parts = [f"{key} {float(value):.2f}" for key, value in breakdown.items() if value]
+    parts: list[str] = []
+    for key, value in breakdown.items():
+        if isinstance(value, bool):
+            continue
+        if isinstance(value, (int, float)):
+            if value:
+                parts.append(f"{key} {float(value):.2f}")
+            continue
+        # rerank_source / via 是标注性字符串（如 'lexical'、实体名），
+        # 直接 float() 会抛 "could not convert string to float"，整次召回 500。
+        text = str(value or "").strip()
+        if text:
+            parts.append(f"{key} {text}")
     return " + ".join(parts) or "—"
 
 
@@ -316,6 +329,7 @@ async def empathy_save(app: Any, payload: Mapping[str, Any]) -> dict[str, Any]:
         "stage_empathize": "empathy.stage_empathize",
         "temperature": "empathy.temperature",
         "min_intensity": "empathy.min_intensity",
+        "max_injected_chars": "empathy.max_injected_chars",
     }
     results: list[dict[str, Any]] = []
     for field, key in mapping.items():
@@ -331,8 +345,15 @@ async def empathy_save(app: Any, payload: Mapping[str, Any]) -> dict[str, Any]:
                 value = round(max(0.0, min(1.0, float(payload[field]))), 2)
             except (TypeError, ValueError):
                 value = 0.35
+        elif field == "max_injected_chars":
+            try:
+                value = max(80, min(1200, int(float(payload[field]))))
+            except (TypeError, ValueError):
+                value = 300
         else:
-            value = bool(payload[field])
+            # 布尔设置必须走 as_bool：字符串 "false" 在 Python 里是真值，
+            # 面板提交 "false" 会把开关写反。
+            value = as_bool(payload[field])
         results.append(await app.set_feature_setting(key, value))
     failed = [item for item in results if not item.get("ok")]
     if failed:
@@ -419,7 +440,12 @@ async def proactive_log(app: Any, *, limit: int = 20) -> dict[str, Any]:
 
 
 async def group_context(app: Any) -> dict[str, Any]:
-    """群聊语义与接管原则：配置 + 当前生效的名单判定。"""
+    """群聊语义与接管原则：配置 + 当前生效的名单判定。
+
+    引擎相关参数（engine / interject_threshold / activity）与补一句概率
+    （group.followup_rate，GroupConfig 未持有、从原始配置读取）一并暴露，
+    功能页「群上下文」卡片据此呈现新引擎的真实生效值。
+    """
     config = app.group_config
     if config is None:
         return {"degraded": _NOT_READY}
@@ -428,7 +454,15 @@ async def group_context(app: Any) -> dict[str, Any]:
         snapshot = app.group_service.snapshot()
     return {
         "enabled": bool(getattr(config, "enabled", False)),
+        "engine": str(getattr(config, "engine", "legacy") or "legacy"),
         "attention_threshold": float(getattr(config, "attention_threshold", 0.0)),
+        "interject_threshold": float(getattr(config, "interject_threshold", 0.0)),
+        "activity": float(getattr(config, "activity", 0.0)),
+        "followup_rate": float(
+            get_path(getattr(app, "_config", None) or {}, "group.followup_rate", 0.12)
+        ),
+        "backchannel_enabled": bool(getattr(config, "backchannel_enabled", False)),
+        "hold_enabled": bool(getattr(config, "hold_enabled", False)),
         "cooldown_seconds": int(getattr(config, "cooldown_seconds", 0)),
         "max_per_hour": int(getattr(config, "max_per_hour", 0)),
         "merge_window_seconds": float(getattr(config, "merge_window_seconds", 0.0)),

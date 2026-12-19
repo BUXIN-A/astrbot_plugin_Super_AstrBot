@@ -61,6 +61,8 @@ BACKUP_TABLES: tuple[str, ...] = (
     "reflection_logs",
     "identity_seen",
     "metric_series",
+    "member_utterances",
+    "member_style_profiles",
     "member_profiles",
     "fusion_state",
     "persona_events",
@@ -76,6 +78,46 @@ RESTORE_MERGE = "merge"
 RESTORE_REPLACE = "replace"
 RESTORE_MODES: tuple[str, ...] = (RESTORE_MERGE, RESTORE_REPLACE)
 """恢复模式：``merge`` 逐表合并（备份优先，默认）；``replace`` 完全覆盖（先清后灌）。"""
+
+MAX_ENTRY_BYTES = 128 * 1024 * 1024
+"""单个包内条目解压后的体积上限（128MB）：超过即拒绝，防 zip 高压缩比炸弹。"""
+
+MAX_TOTAL_UNCOMPRESSED = 512 * 1024 * 1024
+"""整包解压后的总体积上限（512MB）：再大就不是人类规模的插件数据了。"""
+
+MAX_COMPRESSION_RATIO = 200
+"""单条目压缩比上限：1MB 压出 200MB+ 的包只可能是刻意构造的炸弹。"""
+
+
+class RestoreError(Exception):
+    """备份包不可用（不是 zip、缺少清单、超出安全上限等）。"""
+
+
+def _check_archive_limits(archive: zipfile.ZipFile) -> None:
+    """在解压任何条目之前，用 zip 目录里的元数据把体积闸住。
+
+    ``archive.read`` 会按压缩内容解压：1MB 的条目可以解出数 GB，直接把宿主进程
+    （以及同进程里的 AstrBot 主程序与其他插件）打爆。这里用 ``file_size`` /
+    ``compress_size`` 先做两道闸，再允许真正读取。
+    """
+    total = 0
+    for info in archive.infolist():
+        size = int(info.file_size or 0)
+        compressed = int(info.compress_size or 0)
+        if size > MAX_ENTRY_BYTES:
+            raise RestoreError(
+                f"备份包条目 {info.filename} 解压后 {size / 1048576:.1f}MB，"
+                f"超过单条上限 {MAX_ENTRY_BYTES // 1048576}MB，已拒绝导入"
+            )
+        if size > 1024 * 1024 and compressed > 0 and size / compressed > MAX_COMPRESSION_RATIO:
+            raise RestoreError(
+                f"备份包条目 {info.filename} 压缩比异常（{size / compressed:.0f}:1），疑似 zip 炸弹，已拒绝导入"
+            )
+        total += size
+        if total > MAX_TOTAL_UNCOMPRESSED:
+            raise RestoreError(
+                f"备份包解压后总体积超过 {MAX_TOTAL_UNCOMPRESSED // 1048576}MB，已拒绝导入"
+            )
 
 
 def normalize_mode(value: Any) -> str:
@@ -143,10 +185,6 @@ class RestoreOutcome:
     @property
     def rows_written(self) -> int:
         return sum(self.tables.values())
-
-
-class RestoreError(Exception):
-    """备份包不可用（不是 zip、缺少清单等）。"""
 
 
 def _readme(tables: Sequence[str]) -> str:
@@ -278,6 +316,25 @@ class BackupService:
                     items[name] = len(data)
                     manifest_files[name] = _digest(data)
 
+            # 先做库快照、再逐表 dump：两个动作之间隔着 await，期间仍可能有新写入。
+            # 反过来（先 dump 后快照）会让 manifest 的行数比快照更旧；现在至少让
+            # 「快照时间点 ≤ 逐表导出时间点」，差值方向可解释，并在 manifest 标注两个时间戳。
+            snapshot_at = 0.0
+            if include_database and self._db is not None:
+                snapshot = await self._db.snapshot_to(target_dir / f".{filename}.db")
+                if snapshot is not None and snapshot.exists():
+                    snapshot_at = time.time()
+                    data = snapshot.read_bytes()
+                    archive.writestr(DB_ENTRY, data)
+                    items[DB_ENTRY] = len(data)
+                    manifest_files[DB_ENTRY] = _digest(data)
+                    try:
+                        snapshot.unlink()
+                    except OSError:
+                        pass
+                else:
+                    self._warn("数据库快照不可用，备份包将不含原始库")
+
             if include_data:
                 for table in self._tables:
                     if self._db is None:
@@ -308,23 +365,20 @@ class BackupService:
                     view_counts[view_name] = _count_of(payload)
 
             if include_database and self._db is not None:
-                snapshot = await self._db.snapshot_to(target_dir / f".{filename}.db")
-                if snapshot is not None and snapshot.exists():
-                    data = snapshot.read_bytes()
-                    archive.writestr(DB_ENTRY, data)
-                    items[DB_ENTRY] = len(data)
-                    manifest_files[DB_ENTRY] = _digest(data)
-                    try:
-                        snapshot.unlink()
-                    except OSError:
-                        pass
-                else:
+                if not snapshot_at:
                     self._warn("数据库快照不可用，备份包将不含原始库")
 
+            dumps_completed_at = time.time()
             manifest = {
                 "kind": "super_astrbot.backup",
                 "format": 2,
                 "created_at": moment,
+                "snapshot_at": snapshot_at,
+                "dumps_completed_at": dumps_completed_at,
+                "timing_note": (
+                    "snapshot_at 为库快照时间点，dumps_completed_at 为逐表导出完成时间点；"
+                    "两者之间的新增写入只可能出现在快照里，不会出现在表导出里"
+                ),
                 "plugin_version": self._plugin_version,
                 "schema_version": self._schema_version,
                 "include": {
@@ -397,6 +451,7 @@ class BackupService:
         with self._open(raw) as archive:
             names = set(archive.namelist())
             outcome.manifest = self._manifest_of(archive)
+            self._validate_manifest(outcome.manifest, outcome)
             if not any(name.startswith(f"{TABLE_DIR}/") for name in names):
                 outcome.legacy_views = self._read_legacy_views(archive, names)
                 if outcome.legacy_views:
@@ -412,7 +467,14 @@ class BackupService:
                 if entry not in names:
                     continue
                 try:
-                    rows = json.loads(archive.read(entry).decode("utf-8"))
+                    blob = archive.read(entry)
+                except Exception as exc:  # noqa: BLE001  解压/IO 失败
+                    outcome.notes.append(f"{table}：读取失败（{exc}）")
+                    continue
+                if not self._verify_digest(outcome.manifest, entry, blob, table, outcome):
+                    continue
+                try:
+                    rows = json.loads(blob.decode("utf-8"))
                 except (ValueError, UnicodeDecodeError) as exc:
                     outcome.notes.append(f"{table}：解析失败（{exc}）")
                     continue
@@ -493,6 +555,12 @@ class BackupService:
             archive = zipfile.ZipFile(io.BytesIO(raw))
         except zipfile.BadZipFile as exc:
             raise RestoreError("不是有效的 zip 备份包") from exc
+        try:
+            # 先按目录元数据做体积闸，再允许任何 archive.read（防 zip 炸弹）
+            _check_archive_limits(archive)
+        except RestoreError:
+            archive.close()
+            raise
         names = set(archive.namelist())
         if MANIFEST_NAME not in names and DB_ENTRY not in names:
             archive.close()
@@ -508,6 +576,48 @@ class BackupService:
         except (ValueError, UnicodeDecodeError):
             return {}
         return payload if isinstance(payload, dict) else {}
+
+    @staticmethod
+    def _validate_manifest(manifest: Mapping[str, Any], outcome: RestoreOutcome) -> None:
+        """清单存在时必须自证身份：kind / format 不对就不是本插件的包。"""
+        if not manifest:
+            return
+        kind = str(manifest.get("kind") or "")
+        if kind and kind != "super_astrbot.backup":
+            raise RestoreError(f"不是 Super_AstrBot 备份包（kind={kind!r}）")
+        if "format" in manifest:
+            try:
+                fmt = int(manifest.get("format"))
+            except (TypeError, ValueError) as exc:
+                raise RestoreError(f"备份包 format 字段非法：{manifest.get('format')!r}") from exc
+            if fmt > 2:
+                raise RestoreError(f"备份包格式版本 {fmt} 高于当前插件支持的 2，请先升级插件")
+
+    def _verify_digest(
+        self,
+        manifest: Mapping[str, Any],
+        entry: str,
+        blob: bytes,
+        table: str,
+        outcome: RestoreOutcome,
+    ) -> bool:
+        """按清单重算 sha256；不符即跳过该表（防止被篡改的包原样灌库）。
+
+        旧包没有 ``files`` 区块时不做校验（保持向后兼容），但会在 notes 里说明。
+        """
+        files = manifest.get("files") if isinstance(manifest, Mapping) else None
+        if not isinstance(files, Mapping) or entry not in files:
+            return True
+        expected = files.get(entry)
+        digest = expected.get("sha256") if isinstance(expected, Mapping) else None
+        if not digest:
+            return True
+        actual = hashlib.sha256(blob).hexdigest()
+        if actual != str(digest):
+            outcome.notes.append(f"{table}：sha256 与清单不符，已跳过（备份包可能被篡改）")
+            self._warn("备份条目 %s 校验失败：期望 %s，实际 %s", entry, digest, actual)
+            return False
+        return True
 
     # ------------------------------------------------------------------ #
     # 列表与保留

@@ -46,15 +46,21 @@ class AstrBotHost:
         return self._star
 
     def data_dir(self) -> Path:
-        """插件数据目录，优先级：StarTools → 数据路径常量 → 当前工作目录兜底。"""
+        """插件数据目录，优先级：既有同目录（大小写不敏感）→ StarTools → 数据路径常量 → 当前工作目录兜底。"""
         if self._data_dir is not None:
             return self._data_dir
 
         plugin_name = str(getattr(self._star, "name", "") or "super_astrbot")
         resolved: Path | None = None
 
+        # 先按大小写不敏感探测既有目录。宿主的 StarTools.get_data_dir 会以传入的
+        # 名字直接建目录，因此必须在它之前探测：插件名与磁盘目录大小写不一致时
+        # （实测 metadata 名 astrbot_plugin_Super_AstrBot vs 磁盘 astrbot_plugin_super_astrbot），
+        # Windows 无感，但大小写敏感的系统会分裂出第二个数据目录，表现为「记忆全丢」。
+        resolved = self._find_existing_data_dir(plugin_name)
+
         star_tools = compat.SYMBOLS.StarTools
-        if star_tools is not None:
+        if resolved is None and star_tools is not None:
             try:
                 resolved = Path(star_tools.get_data_dir(plugin_name))
             except Exception as exc:
@@ -78,6 +84,38 @@ class AstrBotHost:
             self.log().error("创建数据目录失败：%s", safe_detail(exc))
         self._data_dir = resolved
         return resolved
+
+    def _find_existing_data_dir(self, plugin_name: str) -> Path | None:
+        """在 plugin_data 下找已存在的同目录（大小写不敏感）；找不到返回 None。"""
+        if not plugin_name:
+            return None
+        try:
+            from astrbot.core.utils.astrbot_path import get_astrbot_plugin_data_path
+
+            root = Path(get_astrbot_plugin_data_path())
+        except Exception as exc:  # 探测失败按「没有既有目录」处理
+            self.log().debug("解析 plugin_data 根目录失败：%s", safe_detail(exc))
+            return None
+
+        target = root / plugin_name
+        try:
+            if target.is_dir():
+                return target
+            if not root.is_dir():
+                return None
+            lowered = plugin_name.lower()
+            for child in root.iterdir():
+                if child.is_dir() and child.name.lower() == lowered:
+                    self.log().warning(
+                        "插件数据目录大小写不一致：元数据名为 %s，磁盘上为 %s，已复用后者。"
+                        "迁到大小写敏感的系统前建议统一命名，否则数据会分成两份。",
+                        plugin_name,
+                        child.name,
+                    )
+                    return child
+        except OSError as exc:
+            self.log().debug("探测数据目录大小写变体失败：%s", safe_detail(exc))
+        return None
 
     def app_config(self) -> Mapping[str, Any]:
         return self._config

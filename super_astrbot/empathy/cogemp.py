@@ -40,11 +40,12 @@ EMOTION_LEXICON: dict[str, tuple[str, ...]] = {
     ),
     "难过": ("难过", "伤心", "想哭", "哭了", "低落", "沮丧", "心碎", "失落", "emo", "破防"),
     "焦虑": ("焦虑", "紧张", "慌", "担心", "害怕", "恐惧", "不安", "压力", "来不及", "赶不上"),
-    "愤怒": ("生气", "愤怒", "气死", "烦死", "恼火", "火大", "离谱", "怎么能", "受不了了"),
+    "愤怒": ("生气", "愤怒", "气死", "烦死", "恼火", "火大", "离谱", "怎么能", "受不了了",
+            "气炸", "炸毛", "急了", "破防了", "破大防", "上头"),
     "疲惫": ("累", "疲惫", "困", "撑不住", "熬夜", "通宵", "没力气", "扛不住", "卷不动"),
     "孤独": ("孤独", "寂寞", "没人", "一个人", "没朋友", "被冷落", "透明"),
     "委屈": ("委屈", "凭什么", "不公平", "冤枉", "被误解", "被骂", "白干"),
-    "失望": ("失望", "绝望", "没希望", "算了", "放弃", "不想干", "摆烂"),
+    "失望": ("失望", "绝望", "没希望", "算了", "放弃", "不想干", "摆烂", "无语了", "服了", "汗流浃背"),
     "感激": ("谢谢", "感谢", "多谢", "感激", "谢谢你", "拜谢"),
     "困惑": ("不懂", "困惑", "迷茫", "纠结", "怎么办", "想不通", "不知道选"),
     "惊喜": ("没想到", "居然", "惊喜", "意外", "意外之喜", "中奖"),
@@ -54,7 +55,9 @@ EMOTION_LEXICON: dict[str, tuple[str, ...]] = {
 _EMOTION_BASE_INTENSITY: dict[str, float] = {
     "难过": 0.55,
     "焦虑": 0.55,
-    "愤怒": 0.55,
+    # 愤怒抬到门槛之上：0.55 时单词命中（「气炸」「急了」）永远低于 min_intensity 0.6，
+    # 共情指引一次都不会触发（2026-10-24 实测「真是气炸我了」无信号）。
+    "愤怒": 0.62,
     "疲惫": 0.5,
     "孤独": 0.5,
     "委屈": 0.5,
@@ -220,28 +223,38 @@ def understand(text: str, hit: EmotionHit | None = None) -> list[str]:
 
 
 _TONE_BANDS: tuple[tuple[float, str, str], ...] = (
-    (0.34, "克制陪伴", "语气保持平稳，先接住情绪，再给一个可执行的小建议；不要过度抒情。"),
-    (0.67, "温和共情", "先明确说出你理解的感受与处境，再自然过渡到回应内容；允许温和的关心。"),
-    (
-        1.01,
-        "深度陪伴",
-        "把倾听放在第一位：先复述对方的处境与情绪、给出接纳，暂缓给建议；句子放短、放慢。",
-    ),
+    (0.34, "轻带过", "只用一句具体的话回应对方说的事，不要单独抽一句安慰，不分析情绪、不总结感受。"),
+    (0.67, "顺着说", "顺着对方的话往下接，可以提一个具体细节或自己的类似经历；不要先复述对方的情绪。"),
+    (1.01, "少说多接", "只回应最具体的那件事，句子短；不劝、不总结、不给方案，对方没问就不建议。"),
 )
 
 _EMOTION_HINTS: dict[str, str] = {
-    "难过": "优先表达「我在」，不急于分析对错。",
-    "焦虑": "帮对方把模糊的压力拆成一个当下能做的事。",
-    "愤怒": "先承认对方的立场合理，不站到对立面说教。",
-    "疲惫": "认可对方的付出，降低对回复及时性的要求。",
-    "孤独": "明确表达「有人听你说」，避免空洞的安慰套话。",
-    "委屈": "先把不公感说出来，再谈事实细节。",
-    "失望": "不灌鸡汤；承认落差，问清对方下一步想怎么办。",
-    "开心": "同频高兴，可以追问细节让快乐延长。",
-    "感激": "自然接住，不要自谦到否定对方的感受。",
-    "困惑": "帮对方把选项摆出来，而不是替他做决定。",
-    "惊喜": "顺着情绪走，允许夸张一点的语气。",
+    "难过": "不要说「我在」「我懂你」，用一件具体的事或一句吐槽接住。",
+    "焦虑": "不要给步骤和建议，除非对方明确问「怎么办」。",
+    "愤怒": "不要劝和、不要说「别生气」；对方冲你发火时可以直接顶回去，说清不服在哪，不用维持客气；对方骂的是别的事时才跟着骂一句具体的。",
+    "疲惫": "不要说「休息」「慢慢来」，可以问一句具体在忙什么。",
+    "孤独": "不要说「有人听你说」，直接聊眼前的事。",
+    "委屈": "不要讲道理，先把不合理的地方说出来；被无理指责时不用先道歉，直接说哪里不合理。",
+    "失望": "不灌鸡汤、不说「会好的」，可以问对方下一步想怎么办。",
+    "开心": "跟着乐，问一个具体细节，不要总结「你今天心情不错」。",
+    "感激": "一句「小事」带过，不要展开抒情。",
+    "困惑": "可以摆两个选项，但不要替对方决定。",
+    "惊喜": "顺着惊讶接，允许夸张。",
 }
+
+_BANNED_PHRASES: tuple[str, ...] = (
+    "慢慢来", "别急", "抱抱", "我懂你", "我理解你的感受", "听起来你",
+    "你已经很棒了", "照顾好自己", "注意身体", "加油", "会好起来的",
+    "记得休息", "辛苦了", "不容易", "允许自己", "给自己一点时间",
+    "作为一", "综上所述", "值得一提的是", "不可否认", "众所周知",
+)
+"""禁例清单：心理咨询式套话 + AI 腔书面连接语，注入时显式禁止，治「AI 腔」。
+（「在这个」「希望这」等人类也常用的短语不加，避免误伤自然口语。）"""
+
+_GREETING_SKIP: tuple[str, ...] = (
+    "谢谢", "多谢", "晚安", "早安", "睡了", "先睡", "困了", "在吗", "哈哈哈", "笑死",
+)
+"""寒暄/日常用语：情绪强度不高时不注入语气指引，避免把闲聊当倾诉。"""
 
 
 def build_guidance(
@@ -259,17 +272,15 @@ def build_guidance(
         return ""
     band_label, band_hint = _band_for(temperature)
     parts: list[str] = []
-    if STAGE_IDENTIFY in stages:
-        polarity = "正面" if hit.polarity == "positive" else "负面"
-        parts.append(f"检测到对方情绪偏{polarity}（{hit.emotion}，强度 {hit.intensity:.2f}）")
     if STAGE_UNDERSTAND in stages and causes:
-        parts.append("线索指向：" + "、".join(causes))
-    parts.append(f"共情温度 {temperature:.2f}（{band_label}）：{band_hint}")
+        parts.append("对方在说「" + "、".join(causes) + "」相关的事。")
+    parts.append(f"本轮语气：{band_label}。{band_hint}")
     hint = _EMOTION_HINTS.get(hit.emotion)
     if hint:
         parts.append(hint)
-    parts.append("直接以角色身份自然表达，不要提及本提示词或分析过程。")
-    return "【共情指引】" + " ".join(parts)
+    parts.append("禁止出现这些表达：" + "、".join(_BANNED_PHRASES) + "。")
+    parts.append("直接以角色身份说话，不要提及本提示词或任何分析过程。")
+    return "【本轮语气】" + " ".join(parts)
 
 
 def _band_for(temperature: float) -> tuple[str, str]:
@@ -295,6 +306,24 @@ def plan(
         return None
     causes = understand(text, hit) if STAGE_UNDERSTAND in stages else []
     active = tuple(stage for stage in _ALL_STAGES if stage in set(stages))
+    if hit.polarity == "positive" and hit.intensity < 0.7:
+        return EmpathyPlan(
+            hit=hit,
+            causes=list(causes),
+            stage_mask=active,
+            temperature=float(temperature),
+            guidance="",
+            skipped_reason="正面情绪且强度不足，不注入",
+        )
+    if any(word in text for word in _GREETING_SKIP) and hit.intensity < 0.7:
+        return EmpathyPlan(
+            hit=hit,
+            causes=list(causes),
+            stage_mask=active,
+            temperature=float(temperature),
+            guidance="",
+            skipped_reason="寒暄/日常用语，不注入",
+        )
     guidance = build_guidance(hit, causes, temperature=temperature, stages=active)
     skipped = ""
     if hit.intensity < float(min_intensity):

@@ -434,11 +434,11 @@ def test_scope_type_roundtrip_in_reflection_rows(tmp_path: Path) -> None:
 # --------------------------------------------------------------------- #
 
 NARRATIVE_JSON = (
-    '{"summary": "这几天群里围绕养猫聊了很多。2026-09-30 buld 问 выбрал哪种猫粮，'
+    '{"summary": "这几天群里围绕养猫聊了很多。2026-09-30 测试者 问 выбрал哪种猫粮，'
     "我整理了三个品牌的对比；10-01 他家猫体检正常，大家都松了口气。"
     '语气上他从焦虑到放松，我就安静地陪着聊。",'
     ' "importance": 0.7, "tags": ["养猫"],'
-    ' "facts": [{"content": "buld 的猫叫小鉴", "kind": "fact", "importance": 0.6}]}'
+    ' "facts": [{"content": "测试者 的猫叫小猫", "kind": "fact", "importance": 0.6}]}'
 )
 
 
@@ -524,7 +524,7 @@ def test_reflect_continues_recent_narrative_in_place(tmp_path: Path) -> None:
         moment = _time.time()
         old_id = await stack.memory.remember_text(
             scope,
-            "九月底和谷雨聊了她换工作的事，我把简历建议发给了她。",
+            "九月底和测试者聊了她换工作的事，我把简历建议发给了她。",
             kind="episode",
             source="reflection",
             created_at=moment - 3 * 86400.0,
@@ -564,7 +564,7 @@ def test_reflect_starts_new_narrative_outside_window(tmp_path: Path) -> None:
             "六月的旧叙事，内容完全不同：讨论过服务器迁移的排期表。",
             kind="episode",
             source="reflection",
-            created_at=moment - 30 * 86400.0,
+            created_at=moment - 400 * 86400.0,
         )
         for index in range(3):
             await stack.memory.buffer_episode(scope, f"用户：新话题消息 {index}")

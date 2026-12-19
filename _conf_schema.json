@@ -62,6 +62,59 @@
       }
     }
   },
+  "trace": {
+    "description": "运行追踪导出",
+    "type": "object",
+    "hint": "把召回、注入、门控、分段等中间态写成 JSONL，供「运行追踪控制台」插件实时读取；默认关闭，开启后仅本机文件 IO，不影响对话",
+    "items": {
+      "enabled": {
+        "description": "开启运行追踪",
+        "type": "bool",
+        "default": false,
+        "hint": "开启后写入 plugin_data/trace/trace-YYYYMMDD.jsonl；关闭时零 IO"
+      },
+      "dir": {
+        "description": "导出目录",
+        "type": "string",
+        "default": "",
+        "hint": "留空表示使用插件数据目录下的 trace/；追踪控制台可按此路径读取"
+      },
+      "retention_days": {
+        "description": "保留天数",
+        "type": "int",
+        "default": 3,
+        "hint": "超过天数的按天文件会在启动和跨天时自动删除"
+      },
+      "log_level": {
+        "description": "日志镜像级别",
+        "type": "string",
+        "default": "debug",
+        "options": [
+          "debug",
+          "info",
+          "off"
+        ],
+        "labels": [
+          "完全输出（含调试）",
+          "常规（info 及以上）",
+          "不镜像日志"
+        ],
+        "hint": "把插件运行日志（含 debug_log 关闭时的调试日志）镜像进追踪窗口；debug 档数据量较大，按需调低"
+      },
+      "max_payload_chars": {
+        "description": "单字段最大字符数",
+        "type": "int",
+        "default": 4000,
+        "hint": "prompt、工具结果等长文本会按此上限截断，防止追踪文件失控"
+      },
+      "redact": {
+        "description": "脱敏",
+        "type": "bool",
+        "default": true,
+        "hint": "掩码手机号与邮箱；QQ 号保留用于关联会话"
+      }
+    }
+  },
   "memory": {
     "description": "记忆与检索",
     "type": "object",
@@ -87,6 +140,12 @@
         "description": "在私聊中采集",
         "type": "bool",
         "default": true
+      },
+      "capture_block": {
+        "description": "采集排除名单（其他 bot / 播报号）",
+        "type": "string",
+        "default": "",
+        "hint": "逗号分隔；每项按发送者 ID 或昵称关键词匹配（如「某个播报号, 123456789」）。命中者不进对话缓冲，避免游戏 bot / 播报号的输出污染反思素材；以 / ! # . ＃ 开头的指令本就不采集"
       },
       "retrieval_top_k": {
         "description": "单次召回条数上限",
@@ -363,6 +422,18 @@
           "max": 1440,
           "step": 5
         }
+      },
+      "stages": {
+        "description": "反思阶段管线",
+        "type": "string",
+        "default": "redteam,dialectic,summary",
+        "hint": "红队找漏洞 → 辩证修订 → 陈词定稿；任一段失败自动降级。改回 summary 单段即回到旧的单步反思"
+      },
+      "one_sided_guard": {
+        "description": "单边素材守卫",
+        "type": "bool",
+        "default": true,
+        "hint": "转写中没有用户发言时跳过整轮反思；群聊素材没有 Bot 发言时只允许事实提炼、禁止叙事。防止在单边缓冲上虚构对方的言行"
       }
     }
   },
@@ -614,6 +685,23 @@
         "default": "",
         "_special": "select_provider",
         "hint": "留空则使用当前会话默认模型"
+      },
+      "attention_fold": {
+        "description": "L4 注意力导航",
+        "type": "bool",
+        "default": true,
+        "hint": "历史摘要后仍超阈值时，按「与当前消息的相关度」二次裁剪旧上下文（零模型成本）"
+      },
+      "attention_keep_ratio": {
+        "description": "L4 折叠后保留比例",
+        "type": "float",
+        "default": 0.6,
+        "slider": {
+          "min": 0.1,
+          "max": 1.0,
+          "step": 0.05
+        },
+        "hint": "注意力折叠的目标 token 量 = max_tokens × 该比例"
       }
     }
   },
@@ -627,6 +715,122 @@
         "type": "bool",
         "default": false,
         "hint": "关闭时插件完全不参与群聊的唤醒判定，行为与未安装插件一致；开启后即时生效"
+      },
+      "engine": {
+        "description": "群聊决策引擎",
+        "type": "string",
+        "default": "legacy",
+        "options": [
+          "legacy",
+          "light",
+          "full"
+        ],
+        "labels": [
+          "旧版（问句检测）",
+          "轻量（方案 A）",
+          "完整（方案 B）"
+        ],
+        "hint": "legacy=原来的单维打分（默认，行为不变）；light=四维机会分（话题按群聊算、许可乘子），动作只有插话/静默；full=六档动作+承诺状态+表达层。切换即时生效，用于对比测试"
+      },
+      "activity": {
+        "description": "群活跃度",
+        "type": "float",
+        "default": 0.7,
+        "slider": {
+          "min": 0.1,
+          "max": 1.0,
+          "step": 0.05
+        },
+        "hint": "参与机会分的 A 维度：0.3 像潜水党，1.0 像话痨。只影响 light/full 引擎"
+      },
+      "interject_threshold": {
+        "description": "插话阈值（新引擎）",
+        "type": "float",
+        "default": 0.5,
+        "slider": {
+          "min": 0.05,
+          "max": 1.0,
+          "step": 0.05
+        },
+        "hint": "light/full 引擎的插话线；未填时沿用上面的「插话注意力阈值」。被 @/称呼时无视该阈值"
+      },
+      "followup_rate": {
+        "description": "补一句概率",
+        "type": "float",
+        "default": 0.12,
+        "slider": {
+          "min": 0.0,
+          "max": 0.3,
+          "step": 0.01
+        },
+        "hint": "群聊主回复（超过 30 字）发出后 2-5 秒，按该概率补一句短语（「啊不对」「算了当我没说」这类），不调用模型"
+      },
+      "backchannel_enabled": {
+        "description": "允许短反应",
+        "type": "bool",
+        "default": false,
+        "hint": "full 引擎下，机会分不够插话但话题相关时，回一句 1-6 字的短反应（确实/笑死/啊这）。不占插话配额，90 秒限一次"
+      },
+      "backchannel_threshold": {
+        "description": "短反应阈值",
+        "type": "float",
+        "default": 0.36,
+        "slider": {
+          "min": 0.0,
+          "max": 1.0,
+          "step": 0.02
+        },
+        "hint": "机会分达到该值且话题相关度 ≥0.35 时发短反应；低于插话阈值才走这一档"
+      },
+      "backchannel_style": {
+        "description": "短反应风格",
+        "type": "string",
+        "default": "warm",
+        "options": [
+          "cool",
+          "warm",
+          "lively"
+        ],
+        "labels": [
+          "冷淡",
+          "温和",
+          "活跃"
+        ],
+        "hint": "决定短反应词库的档位：冷淡=哦/行，温和=确实/笑死，活跃=哈哈哈哈/你说得对"
+      },
+      "hold_enabled": {
+        "description": "允许犹豫",
+        "type": "bool",
+        "default": false,
+        "hint": "机会分卡在边界时不立刻开口，本次静默；窗口内下一条消息获得 0.08 加成，模拟「刚才就想说」"
+      },
+      "hold_seconds": {
+        "description": "犹豫窗口（秒）",
+        "type": "float",
+        "default": 4.0,
+        "slider": {
+          "min": 0.5,
+          "max": 30.0,
+          "step": 0.5
+        },
+        "hint": "犹豫加成持续多久；太长会显得「憋着不说话」"
+      },
+      "commitment_rounds": {
+        "description": "对话承诺轮数",
+        "type": "int",
+        "default": 3,
+        "slider": {
+          "min": 1,
+          "max": 20,
+          "step": 1
+        },
+        "hint": "我发言后多少轮内有人接，算「对话还在继续」（阈值降低、冷却减半）；整个窗口没人接则下一轮更克制"
+      },
+      "typing_delay_enabled": {
+        "description": "打字延迟",
+        "type": "bool",
+        "default": true,
+        "hint": "full 引擎插话前按输入长度停顿 0.4~3 秒，模拟读消息与打字；关闭后立即响应"
       },
       "attention_threshold": {
         "description": "插话注意力阈值",
@@ -725,6 +929,17 @@
         },
         "hint": "窗口内到达的同一会话消息会合并为一次请求；设为 0 关闭合并"
       },
+      "response_wait_seconds": {
+        "description": "群友互相提问时先等待（秒）",
+        "type": "float",
+        "default": 1.2,
+        "slider": {
+          "min": 0.0,
+          "max": 10.0,
+          "step": 0.2
+        },
+        "hint": "未明确点名 Bot 的疑问句会先等待；期间若其他群友发言则不抢答。设为 0 关闭等待"
+      },
       "merge_max_messages": {
         "description": "单次最多合并消息条数",
         "type": "int",
@@ -752,6 +967,293 @@
         "type": "list",
         "default": [],
         "hint": "优先级高于白名单；同样不影响被 @ 时的回复"
+      }
+    }
+  },
+  "splitter": {
+    "description": "对话分段",
+    "type": "object",
+    "hint": "把一条长回复拆成几条短消息依次发送，并给出自然的打字停顿。只处理纯文本回复；含图片/语音/表情的回复整条不拆。默认关闭",
+    "items": {
+      "enabled": {
+        "description": "启用对话分段",
+        "type": "bool",
+        "default": false,
+        "hint": "开启后，长回复会按句末标点拆成 2-3 条发送，中间按字数停顿。切换即时生效"
+      },
+      "max_segments": {
+        "description": "最多分成几条",
+        "type": "int",
+        "default": 3,
+        "slider": {
+          "min": 1,
+          "max": 10,
+          "step": 1
+        },
+        "hint": "超过上限时优先合并最短的相邻两段，不会把后半段全塞进最后一条"
+      },
+      "min_chars": {
+        "description": "低于多少字不分段",
+        "type": "int",
+        "default": 12,
+        "slider": {
+          "min": 1,
+          "max": 200,
+          "step": 1
+        },
+        "hint": "短回复本来就像一句话，切开反而假"
+      },
+      "max_chars": {
+        "description": "单段最长字数",
+        "type": "int",
+        "default": 120,
+        "slider": {
+          "min": 20,
+          "max": 1000,
+          "step": 10
+        },
+        "hint": "超长段会兜底切分，优先在逗号处断"
+      },
+      "min_segment_chars": {
+        "description": "最短段字数",
+        "type": "int",
+        "default": 6,
+        "slider": {
+          "min": 1,
+          "max": 100,
+          "step": 1
+        },
+        "hint": "切完小于该长度的碎片会并回相邻段，避免「嗯。」单独发一条"
+      },
+      "split_chars": {
+        "description": "切分标点",
+        "type": "list",
+        "default": [
+          "。",
+          "！",
+          "？",
+          "!",
+          "?",
+          "；",
+          ";",
+          "…",
+          "\n"
+        ],
+        "hint": "只在这些字符之后切；逗号顿号不切，否则会断气"
+      },
+      "protect_patterns": {
+        "description": "不可切分片段（正则）",
+        "type": "list",
+        "default": [
+          "https?://[^\\s，。！？；、）】」》]+",
+          "```[\\s\\S]*?```",
+          "`[^`\\n]+`",
+          "「[^」]*」",
+          "“[^”]*”",
+          "《[^》]*》"
+        ],
+        "hint": "链接、代码块、成对引号内部不切分，避免把 URL 或引用撕断"
+      },
+      "balanced": {
+        "description": "均衡分段",
+        "type": "bool",
+        "default": true,
+        "hint": "开启后尽量让各段长度接近；关闭则按标点顺序切到上限为止"
+      },
+      "delay_profile": {
+        "description": "停顿档位",
+        "type": "string",
+        "default": "natural",
+        "options": [
+          "fast",
+          "natural",
+          "slow"
+        ],
+        "labels": [
+          "快（0.25s 起）",
+          "自然（0.45s 起）",
+          "慢（0.7s 起）"
+        ],
+        "hint": "停顿 = 基础值 + 每字增量 × 下一段字数，再加随机抖动；下面三项可覆盖预设"
+      },
+      "delay_base": {
+        "description": "停顿基础值（秒，-1 表示跟随档位）",
+        "type": "float",
+        "default": -1.0,
+        "slider": {
+          "min": -1.0,
+          "max": 5.0,
+          "step": 0.05
+        }
+      },
+      "delay_per_char": {
+        "description": "每字增量（秒，-1 表示跟随档位）",
+        "type": "float",
+        "default": -1.0,
+        "slider": {
+          "min": -1.0,
+          "max": 0.2,
+          "step": 0.002
+        }
+      },
+      "delay_jitter": {
+        "description": "停顿抖动（秒，-1 表示跟随档位）",
+        "type": "float",
+        "default": -1.0,
+        "slider": {
+          "min": -1.0,
+          "max": 3.0,
+          "step": 0.05
+        }
+      },
+      "delay_cap": {
+        "description": "单次停顿上限（秒，-1 表示跟随档位）",
+        "type": "float",
+        "default": -1.0,
+        "slider": {
+          "min": -1.0,
+          "max": 30.0,
+          "step": 0.5
+        }
+      },
+      "delay_mode": {
+        "description": "发送节奏模型",
+        "type": "string",
+        "default": "pause",
+        "options": [
+          "pause",
+          "typing",
+          "both"
+        ],
+        "labels": [
+          "固定停顿（旧行为）",
+          "按打字速度",
+          "打字速度 + 固定停顿"
+        ],
+        "hint": "推荐「按打字速度」：按回复字数/打字速度估算，像真人敲完再发；固定停顿仍可在「打字速度 + 固定停顿」里叠加"
+      },
+      "typing_cps": {
+        "description": "打字速度（字/秒）",
+        "type": "float",
+        "default": 4.0,
+        "slider": {
+          "min": 0.5,
+          "max": 20.0,
+          "step": 0.1
+        },
+        "hint": "中文聊天常用 3–6 字/秒；越高回复越快"
+      },
+      "read_cps": {
+        "description": "读消息速度（字/秒）",
+        "type": "float",
+        "default": 8.0,
+        "slider": {
+          "min": 1.0,
+          "max": 50.0,
+          "step": 0.5
+        },
+        "hint": "首段前会按对方消息长度估算阅读时间，最多 3 秒"
+      },
+      "segment_gap_seconds": {
+        "description": "段间隔基础（秒）",
+        "type": "float",
+        "default": 2.0,
+        "slider": {
+          "min": 0.0,
+          "max": 10.0,
+          "step": 0.5
+        },
+        "hint": "仅 typing/both 生效；实际段间隔 = 该值 + 下一段打字时间 + 抖动，避免短段只等一两秒"
+      },
+      "quote_first": {
+        "description": "首段带引用",
+        "type": "bool",
+        "default": true,
+        "hint": "第一段引用原消息，分几条说也知道在回谁"
+      },
+      "group_only": {
+        "description": "仅群聊生效",
+        "type": "bool",
+        "default": false
+      },
+      "stand_down_when_peer": {
+        "description": "装了其他分段插件时让位",
+        "type": "bool",
+        "default": true,
+        "hint": "检测到 astrbot_plugin_splitter 已启用时本插件自动让位，避免同一句话被切两遍。想让本插件接管：先停用对方插件，再关闭此项——否则会切两遍"
+      },
+      "whitelist": {
+        "description": "仅这些会话生效",
+        "type": "list",
+        "default": [],
+        "hint": "填群号或完整会话 UMO；留空表示不限"
+      },
+      "blacklist": {
+        "description": "这些会话不分段",
+        "type": "list",
+        "default": [],
+        "hint": "优先级高于白名单"
+      }
+    }
+  },
+  "reply_gate": {
+    "description": "拟人化回复门控",
+    "type": "object",
+    "hint": "让 Bot 像真人一样：被 @ / 私聊时先把对方连发的几句话攒成一段再回一次，并且有时不接茬（问句必回、纯表情/废话必跳、其余非问句闲聊按概率不回）",
+    "items": {
+      "enabled": {
+        "description": "启用回复门控",
+        "type": "bool",
+        "default": true,
+        "hint": "关闭后群聊被 @ 与私聊都退回框架默认行为（每条必回）"
+      },
+      "silence_rate": {
+        "description": "非问句闲聊「不接茬」概率",
+        "type": "float",
+        "default": 0.3,
+        "slider": {
+          "min": 0.0,
+          "max": 1.0,
+          "step": 0.05
+        },
+        "hint": "0=永不沉默（只跳废话），1=非问句一律不回（会很冷淡）；问句永远回、纯表情/废话永远跳"
+      },
+      "skip_filler": {
+        "description": "纯表情/废话必跳",
+        "type": "bool",
+        "default": true,
+        "hint": "只发 emoji、标点或极短废话时不回复"
+      },
+      "merge_window_seconds": {
+        "description": "攒话窗口（秒）",
+        "type": "float",
+        "default": 1.0,
+        "slider": {
+          "min": 0.0,
+          "max": 5.0,
+          "step": 0.2
+        },
+        "hint": "被 @ / 私聊后等待对方把一段话发完的停顿；窗口内到达的后续消息合并成一次回复。设为 0 关闭合并（每条仍独立判定是否沉默）"
+      },
+      "merge_max_messages": {
+        "description": "单次最多合并条数",
+        "type": "int",
+        "default": 4,
+        "slider": {
+          "min": 1,
+          "max": 20,
+          "step": 1
+        }
+      },
+      "merge_max_chars": {
+        "description": "合并文本最大字符数",
+        "type": "int",
+        "default": 800,
+        "slider": {
+          "min": 100,
+          "max": 8000,
+          "step": 100
+        }
       }
     }
   },
@@ -905,6 +1407,12 @@
         "type": "bool",
         "default": true,
         "hint": "开启后新学到的样本进入待审队列，用 /sab approve 批准后才生效（推荐）"
+      },
+      "style_tone_filter": {
+        "description": "风格样本语气卫生过滤",
+        "type": "bool",
+        "default": true,
+        "hint": "拒绝「命令 / 责备 / 反问指责」口吻的表达进入样本库，避免呛人语气被 few-shot 回灌、越模仿越重；推荐保持开启"
       },
       "style_max_patterns": {
         "description": "每会话最多保留样本数",
@@ -1525,6 +2033,34 @@
         },
         "hint": "在线自写档案时取样该群友的高权重记忆条数"
       },
+      "distill_auto": {
+        "description": "自动蒸馏群友档案",
+        "type": "bool",
+        "default": true,
+        "hint": "定时为达到互动门槛的群友批量在线蒸馏档案（进程内完成，无外部依赖）；distilly/ 目录仍保留给人工离线产物"
+      },
+      "distill_interval_minutes": {
+        "description": "自动蒸馏间隔（分钟）",
+        "type": "int",
+        "default": 360,
+        "slider": {
+          "min": 30,
+          "max": 10080,
+          "step": 30
+        },
+        "hint": "自动蒸馏任务的运行周期"
+      },
+      "distill_min_interactions": {
+        "description": "自动蒸馏互动门槛",
+        "type": "int",
+        "default": 10,
+        "slider": {
+          "min": 1,
+          "max": 1000,
+          "step": 1
+        },
+        "hint": "群友身份观测 events 达到该次数才参与自动蒸馏，避免给路人建档"
+      },
       "profile_ttl_days": {
         "description": "档案新鲜度窗口（天）",
         "type": "float",
@@ -1535,6 +2071,113 @@
           "step": 1.0
         },
         "hint": "超过该时长未互动的档案标记为久未联系"
+      },
+      "capture_utterances": {
+        "description": "采集群友原话",
+        "type": "bool",
+        "default": true,
+        "hint": "把群友消息按原样存入独立语料表，只用于学习本群说话方式，不参与记忆召回"
+      },
+      "utterance_min_chars": {
+        "description": "原话最短字符数",
+        "type": "int",
+        "default": 1,
+        "slider": {
+          "min": 1,
+          "max": 50,
+          "step": 1
+        },
+        "hint": "「嗯」「草」这类短回应也是语感素材；默认不拦"
+      },
+      "utterance_max_per_sender": {
+        "description": "每人原话容量上限",
+        "type": "int",
+        "default": 500,
+        "slider": {
+          "min": 50,
+          "max": 5000,
+          "step": 50
+        },
+        "hint": "每个群每人保留最近多少条，超出按时间淘汰"
+      },
+      "utterance_retention_days": {
+        "description": "原话保留天数",
+        "type": "float",
+        "default": 90.0,
+        "slider": {
+          "min": 1.0,
+          "max": 3650.0,
+          "step": 1.0
+        },
+        "hint": "过期原话在维护时清理；opt-out 群友可随时删除"
+      },
+      "utterance_optout_ids": {
+        "description": "语料 opt-out 名单",
+        "type": "string",
+        "default": "",
+        "hint": "逗号分隔的发送者 ID 或昵称关键词；命中者不采集原话、不进入语感档案"
+      },
+      "style_inject_enabled": {
+        "description": "注入本群语感",
+        "type": "bool",
+        "default": true,
+        "hint": "把群友原话统计出的句长/标点/语气词/样例注入群聊；无样本时零影响"
+      },
+      "style_min_samples": {
+        "description": "语感最少样本数",
+        "type": "int",
+        "default": 3,
+        "slider": {
+          "min": 1,
+          "max": 50,
+          "step": 1
+        },
+        "hint": "不足该条数不生成档案，避免以偏概全"
+      },
+      "style_max_examples": {
+        "description": "语感样例条数",
+        "type": "int",
+        "default": 8,
+        "slider": {
+          "min": 1,
+          "max": 20,
+          "step": 1
+        },
+        "hint": "注入多少条群友原话作为参考"
+      },
+      "style_max_chars": {
+        "description": "语感块字符上限",
+        "type": "int",
+        "default": 900,
+        "slider": {
+          "min": 200,
+          "max": 3000,
+          "step": 50
+        },
+        "hint": "避免挤占记忆与人格上下文"
+      },
+      "style_profile_ttl_minutes": {
+        "description": "语感档案缓存分钟",
+        "type": "int",
+        "default": 60,
+        "slider": {
+          "min": 1,
+          "max": 1440,
+          "step": 1
+        },
+        "hint": "过期后按最新语料重建"
+      },
+      "style_group_only": {
+        "description": "只在群聊注入语感",
+        "type": "bool",
+        "default": true,
+        "hint": "私聊沿用原人格，不强行套用群聊语感"
+      },
+      "style_identity_quiet": {
+        "description": "不主动谈身份/模型",
+        "type": "bool",
+        "default": true,
+        "hint": "提示模型不要主动说明自己是 AI/模型/插件，专注接住对话内容"
       }
     }
   },
@@ -1735,13 +2378,13 @@
       "recall_extra": {
         "description": "图扩展补充条数",
         "type": "int",
-        "default": 3,
+        "default": 6,
         "slider": {
           "min": 0,
           "max": 10,
           "step": 1
         },
-        "hint": "每条检索结果之外，额外从图上邻居召回的记忆条数"
+        "hint": "主召回结果之外，额外从图上邻居召回的记忆条数（图扩展已接入主召回链路）"
       },
       "evidence_limit": {
         "description": "证据链展示条数",
@@ -1754,10 +2397,17 @@
         }
       },
       "ingest_on_write": {
-        "description": "写入时增量建图",
+        "description": "对话轮次增量建图",
         "type": "bool",
-        "default": true,
-        "hint": "记忆落库后顺带抽取实体入图；关闭后只按「重建」按钮批量回填"
+        "default": false,
+        "hint": "开启后**每条 Bot 回复**都会把用户原话送进时序图谱：单轮最多 12 个实体、两两连边最多 66 条，实测活跃日可新增 1000–3700 条边。关闭后仅由每日维护从记忆回填建图（约 20 条/天）。除非确实需要「对话级」图谱，否则建议关闭"
+      },
+      "aliases": {
+        "description": "实体别名词表",
+        "type": "string",
+        "default": "",
+        "multiline": true,
+        "hint": "每行一条「别名=规范名」，多个别名可写「别名1=别名2=规范名」；留空用内置词表。只影响新写入节点，存量节点用 /sab tkg-merge 归并"
       }
     }
   },
@@ -1882,6 +2532,106 @@
           "max": 2000,
           "step": 1
         }
+      },
+      "flow_window_seconds": {
+        "description": "Flow 时间窗（秒）",
+        "type": "int",
+        "default": 1800,
+        "slider": {
+          "min": 300,
+          "max": 7200,
+          "step": 300
+        },
+        "hint": "超过该时长没有同话题消息即视为新情境（Flow 对话流）"
+      },
+      "metis_backlog_days": {
+        "description": "待审积压判定天数",
+        "type": "int",
+        "default": 7,
+        "slider": {
+          "min": 1,
+          "max": 90,
+          "step": 1
+        },
+        "hint": "待审记录超过该天数未处理即视为积压（元认知巡检建议批量驳回）"
+      },
+      "tkg_half_life_days": {
+        "description": "TKG 边权重半衰期（天）",
+        "type": "int",
+        "default": 30,
+        "slider": {
+          "min": 3,
+          "max": 365,
+          "step": 1
+        },
+        "hint": "共现边权重按半衰期衰减，跌破阈值软失效（不再参与图扩展召回）"
+      }
+    }
+  },
+  "rivermemo": {
+    "description": "RiverMemo 波浪检索增强",
+    "type": "object",
+    "hint": "四嫁接点：感应（EPA 向量重力）· 分解（残差金字塔二次召回）· 扩张（图谱共现扩散）· 重塑（动态权重）；各项独立可关",
+    "items": {
+      "epa_boost": {
+        "description": "EPA 共振加权系数",
+        "type": "float",
+        "default": 0.15,
+        "slider": {
+          "min": 0.0,
+          "max": 1.0,
+          "step": 0.05
+        },
+        "hint": "感应阶段：高逻辑深度的低相似候选获得的小幅加权；0 = 关闭"
+      },
+      "residual_boost": {
+        "description": "残差金字塔补回权重",
+        "type": "float",
+        "default": 0.35,
+        "slider": {
+          "min": 0.0,
+          "max": 1.0,
+          "step": 0.05
+        },
+        "hint": "分解阶段：与已选簇共振但与查询不同域的落选候选补回强度；0 = 关闭"
+      },
+      "dynamic_weighting": {
+        "description": "按查询复杂度动态位移权重",
+        "type": "bool",
+        "default": true,
+        "hint": "重塑阶段：复杂查询抬高相关性权重、短问题抬高新近度；关闭即固定三因子权重"
+      },
+      "enabled": {
+        "description": "启用 RiverMemo 波浪检索增强",
+        "type": "bool",
+        "default": true,
+        "hint": "总开关；关闭后向量路不做 EPA/残差增强、融合层回到固定三因子权重"
+      }
+    }
+  },
+  "flow": {
+    "description": "Flow 对话流连续性",
+    "type": "object",
+    "hint": "同一话题 + 时间窗内视为一段连续情境，跨群聊/私聊按参与者交集续接；命中 Flow 话题的记忆在召回时小幅加权",
+    "items": {
+      "enabled": {
+        "description": "启用 Flow 对话流",
+        "type": "bool",
+        "default": true,
+        "hint": "关闭后召回不注入 Flow 话题偏置"
+      }
+    }
+  },
+  "metis": {
+    "description": "元思考后台巡检",
+    "type": "object",
+    "hint": "每日巡检待审积压 / 时序图谱孤立节点 / 记忆冲突，产出建议报告；只读不改数据，/sab metis-apply 显式执行",
+    "items": {
+      "enabled": {
+        "description": "启用元思考巡检",
+        "type": "bool",
+        "default": true,
+        "hint": "随每日维护任务触发；报告写入运行状态，可用 /sab metis 查看"
       }
     }
   }

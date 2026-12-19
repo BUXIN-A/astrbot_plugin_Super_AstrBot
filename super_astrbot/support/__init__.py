@@ -15,9 +15,11 @@ from .prompts import (
     missing_placeholders,
     render,
 )
+from .reply_sanitize import sanitize_reply_text
 from .text import (
     build_match_query,
     jaccard,
+    looks_hostile_expression,
     normalize_text,
     tokenize,
     truncate,
@@ -33,7 +35,9 @@ __all__ = [
     "tokenize",
     "build_match_query",
     "jaccard",
+    "looks_hostile_expression",
     "normalize_text",
+    "sanitize_reply_text",
     "truncate",
     "MESSAGE_OVERHEAD",
     "estimate_tokens",

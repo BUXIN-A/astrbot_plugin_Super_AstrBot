@@ -50,6 +50,10 @@ const LOCAL_I18N = {
     "domain.tiers": "三级记忆",
     "domain.worldbook": "世界书",
     "domain.fusion": "融合与衰减",
+    "domain.rivermemo": "RiverMemo 波浪检索",
+    "domain.flow": "Flow 对话流",
+    "domain.metis": "元思考巡检",
+    "domain.splitter": "对话分段",
     "action.delete": "删除",
     "action.edit": "编辑",
     "action.cancel": "取消",
@@ -67,6 +71,8 @@ const LOCAL_I18N = {
     "forge.layerStyle": "② 表层风格（语言与行为模式）",
     "forge.layerState": "③ 动态状态（心情 · 能量 · 关系）",
     "forge.mbti": "MBTI",
+    "forge.mbtiCustom": "自定义 MBTI",
+    "forge.mbtiHint": "选择 16 型会按四个维度预置下方大五人格滑块的基准值；再微调任意滑块即自动切换为「自定义」，不会被类型覆盖。",
     "forge.defense": "防御机制",
     "forge.values": "价值观（逗号分隔）",
     "forge.interests": "兴趣标签（逗号分隔）",
@@ -82,11 +88,14 @@ const LOCAL_I18N = {
     "forge.saved": "三层人格已保存",
     "forge.resetDone": "已重置为出厂人格",
     "evolution.title": "人格演化轨迹（character-sim）",
+    "evolution.overview": "演化概览（character-sim）",
     "evolution.hint": "每轮互动按经验类型施加微量特质漂移（单轮上限 0.03），长期累积成人物弧光。",
     "evolution.resetEvents": "清空轨迹",
     "evolution.radar": "9 轴人格雷达",
     "evolution.radarHint": "5 个大五轴 + 3 个派生轴 + 兴趣广度；派生轴为线性折算，不额外引入自由度。",
     "evolution.drift": "漂移曲线（按日）",
+    "evolution.trajectory": "人格演化轨迹",
+    "evolution.trajectoryHint": "按时间倒序记录里程碑与事件；漂移量是这一轮互动对特质轴的累计影响。",
     "evolution.timeline": "里程碑与事件时间线",
     "styleSamples.tabSamples": "风格样本",
     "styleSamples.tabReview": "待审",
@@ -147,6 +156,8 @@ const LOCAL_I18N = {
     "empathy.stageEmpathize": "③ 认知共情润色",
     "empathy.temperature": "共情温度",
     "empathy.log": "最近共情事件",
+    "empathy.logHint": "点任意一行打开侧滑详情",
+    "empathy.editSettings": "侧滑编辑设置",
     "empathy.saved": "共情设置已保存",
     "proactive.title": "主动关怀（约定回访 + 前瞻）",
     "proactive.hint": "队列项到期后由调度器投递；发送失败自动重试，连续 3 次失败转为「已跳过」。",
@@ -198,6 +209,7 @@ const LOCAL_I18N = {
     "domain.agent": "Agent 工具",
     "domain.context": "上下文治理",
     "domain.group": "群聊语义",
+    "domain.runtime": "运行时与性能",
     "domain.proactive": "主动交互",
     "domain.persona": "拟人化学习",
     "domain.graph": "记忆图谱",
@@ -285,12 +297,15 @@ const LOCAL_I18N = {
     "journals.scopeHint": "global:* / user:123 / group:456",
     "table.actions": "操作",
     "journals.emotion": "情绪 (1-5)",
+    "journals.emotionColumn": "情绪",
+    "journals.tagsColumn": "标签",
     "journals.content": "内容",
     "journals.tags": "标签（逗号分隔）",
     "journals.exported": "已导出",
     "journals.imported": "导入完成：新增 %1，跳过 %2",
     "journals.type": "类型",
     "journals.titleField": "标题",
+    "journals.record": "标题 / 内容",
     "journals.createdAt": "创建时间",
     "journals.titleHint": "留空自动使用当天日期时间（例 2015061517:00）",
     "journals.selectPage": "本页全选",
@@ -325,7 +340,15 @@ const LOCAL_I18N = {
     "graph.umo": "会话 UMO（可选）",
     "graph.limit": "节点上限",
     "graph.query": "查询",
-    "graph.layout": "环形布局 · 滚轮缩放 · 拖拽平移",
+    "graph.layout": "散点关系图 · 滚轮缩放 · 拖拽平移",
+    "graph.type.person": "人物",
+    "graph.type.place": "地点",
+    "graph.type.org": "组织",
+    "graph.type.event": "事件",
+    "graph.type.concept": "概念",
+    "graph.type.thing": "事物",
+    "graph.type.topic": "主题",
+    "graph.type.summary": "总结",
     "graph.enabled": "开关",
     "graph.nodes": "节点",
     "graph.edges": "关系",
@@ -445,6 +468,11 @@ const LOCAL_I18N = {
     "reviews.batchDone": "已处理 {1} 条",
     "modal.detail": "详情",
     "peek.memoryTitle": "记忆 #{id}",
+    "peek.evolutionTitle": "演化事件 #{id}",
+    "peek.evolution.experience": "经验类型",
+    "peek.evolution.deltas": "特质轴漂移",
+    "peek.evolution.noDeltas": "本轮无特质漂移（如内省/情绪类事件）",
+    "peek.evolution.confidence": "置信 {value}",
     "peek.journalTitle": "现实记录 #{id}",
     "peek.weeklyTitle": "每周总结 #{id}",
     "peek.edit": "编辑",
@@ -479,6 +507,37 @@ const LOCAL_I18N = {
     "peek.field.originUmo": "来源会话",
     "peek.field.title": "标题",
     "peek.field.emotion": "情绪",
+    "peek.editMode": "编辑模式",
+    "peek.editMemoryHint": "保存时会重建该条记忆的关键词 / 向量索引；标签用逗号分隔。",
+    "peek.editJournalHint": "修改类型、标题、标签与情绪后即时落库。",
+    "peek.tagsHint": "逗号分隔",
+    "peek.emotionHint": "1-5，可留空",
+    "peek.scopeLocked": "作用域创建后不可在此修改",
+    "peek.noChanges": "没有改动",
+    "peek.changedItems": "已保存 {count} 项",
+    "peek.empathyTitle": "共情事件 #{id}",
+    "peek.empathySettings": "共情管线设置",
+    "peek.empathySettingsHint": "这里修改的参数与功能页开关双向同步，保存后立即热应用。",
+    "peek.stages": "三阶段开关",
+    "peek.attributes": "属性",
+    "peek.basics": "基础",
+    "peek.neighbors": "一跳邻居",
+    "peek.causes": "原因线索",
+    "peek.guidance": "语气指引",
+    "peek.umo": "会话 UMO",
+    "peek.intensity": "情绪强度",
+    "peek.temperature": "共情温度",
+    "peek.minIntensity": "强度门槛",
+    "peek.maxChars": "注入字符上限",
+    "peek.enabled": "管线开关",
+    "peek.stageIdentify": "① 情绪识别",
+    "peek.stageUnderstand": "② 原因理解",
+    "peek.stageEmpathize": "③ 认知共情润色",
+    "kind.fact": "事实",
+    "kind.insight": "洞察",
+    "kind.preference": "偏好",
+    "kind.journal": "周记",
+    "kind.episode": "片段",
     "errors.bridgeMissing": "插件页桥接 SDK 未加载：请重载插件或刷新页面",
     "errors.requestFailed": "请求失败",
     "empty.none": "暂无数据",
@@ -516,6 +575,10 @@ const LOCAL_I18N = {
     "domain.tiers": "Three-tier memory",
     "domain.worldbook": "Worldbook",
     "domain.fusion": "Fusion & decay",
+    "domain.rivermemo": "RiverMemo retrieval",
+    "domain.flow": "Flow continuity",
+    "domain.metis": "Meta inspection",
+    "domain.splitter": "Reply splitter",
     "action.delete": "Delete",
     "action.edit": "Edit",
     "action.cancel": "Cancel",
@@ -533,6 +596,8 @@ const LOCAL_I18N = {
     "forge.layerStyle": "② Speaking style",
     "forge.layerState": "③ Dynamic state",
     "forge.mbti": "MBTI",
+    "forge.mbtiCustom": "Custom MBTI",
+    "forge.mbtiHint": "Picking one of the 16 types seeds the Big Five sliders; moving any slider afterwards switches the selector to Custom.",
     "forge.defense": "Defense mechanism",
     "forge.values": "Values (comma separated)",
     "forge.interests": "Interests (comma separated)",
@@ -548,11 +613,14 @@ const LOCAL_I18N = {
     "forge.saved": "Persona saved",
     "forge.resetDone": "Reset to default persona",
     "evolution.title": "Persona evolution (character-sim)",
+    "evolution.overview": "Evolution overview (character-sim)",
     "evolution.hint": "Each exchange applies a micro trait shift (capped at 0.03 per turn), accumulating into a character arc.",
     "evolution.resetEvents": "Clear events",
     "evolution.radar": "9-axis persona radar",
     "evolution.radarHint": "Five Big Five axes plus three derived axes and interest breadth; derived axes are linear projections.",
     "evolution.drift": "Daily drift",
+    "evolution.trajectory": "Persona evolution trail",
+    "evolution.trajectoryHint": "Milestones and events in reverse chronological order; drift is the cumulative trait shift from that exchange.",
     "evolution.timeline": "Milestones & events",
     "styleSamples.tabSamples": "Style samples",
     "styleSamples.tabReview": "Pending review",
@@ -613,6 +681,8 @@ const LOCAL_I18N = {
     "empathy.stageEmpathize": "③ Cognitive empathy",
     "empathy.temperature": "Empathy temperature",
     "empathy.log": "Recent empathy events",
+    "empathy.logHint": "Click a row to open the side panel",
+    "empathy.editSettings": "Edit in side panel",
     "empathy.saved": "Empathy settings saved",
     "proactive.title": "Proactive care (callbacks & forecast)",
     "proactive.hint": "Due items are delivered by the scheduler; failures retry and then fall back to skipped.",
@@ -669,6 +739,7 @@ const LOCAL_I18N = {
     "domain.agent": "Agent tools",
     "domain.context": "Context control",
     "domain.group": "Group semantics",
+    "domain.runtime": "Runtime & performance",
     "domain.proactive": "Proactive chat",
     "domain.persona": "Persona learning",
     "domain.graph": "Knowledge graph",
@@ -756,12 +827,15 @@ const LOCAL_I18N = {
     "journals.scopeHint": "global:* / user:123 / group:456",
     "table.actions": "Actions",
     "journals.emotion": "Emotion (1-5)",
+    "journals.emotionColumn": "Mood",
+    "journals.tagsColumn": "Tags",
     "journals.content": "Content",
     "journals.tags": "Tags (comma separated)",
     "journals.exported": "Exported",
     "journals.imported": "Imported: %1 added, %2 skipped",
     "journals.type": "Type",
     "journals.titleField": "Title",
+    "journals.record": "Title / content",
     "journals.createdAt": "Created",
     "journals.titleHint": "Leave empty to use today's date-time (e.g. 2015061517:00)",
     "journals.selectPage": "Select page",
@@ -796,7 +870,15 @@ const LOCAL_I18N = {
     "graph.umo": "Session UMO (optional)",
     "graph.limit": "Node limit",
     "graph.query": "Query",
-    "graph.layout": "Ring layout · scroll to zoom · drag to pan",
+    "graph.layout": "Scatter graph · scroll to zoom · drag to pan",
+    "graph.type.person": "Person",
+    "graph.type.place": "Place",
+    "graph.type.org": "Org",
+    "graph.type.event": "Event",
+    "graph.type.concept": "Concept",
+    "graph.type.thing": "Thing",
+    "graph.type.topic": "Topic",
+    "graph.type.summary": "Summary",
     "graph.enabled": "Enabled",
     "graph.nodes": "Nodes",
     "graph.edges": "Relations",
@@ -916,6 +998,11 @@ const LOCAL_I18N = {
     "reviews.batchDone": "Handled {1} records",
     "modal.detail": "Detail",
     "peek.memoryTitle": "Memory #{id}",
+    "peek.evolutionTitle": "Evolution event #{id}",
+    "peek.evolution.experience": "Experience",
+    "peek.evolution.deltas": "Trait drift",
+    "peek.evolution.noDeltas": "No trait drift in this event (e.g. introspection)",
+    "peek.evolution.confidence": "Confidence {value}",
     "peek.journalTitle": "Journal #{id}",
     "peek.weeklyTitle": "Weekly #{id}",
     "peek.edit": "Edit",
@@ -950,6 +1037,37 @@ const LOCAL_I18N = {
     "peek.field.originUmo": "Origin session",
     "peek.field.title": "Title",
     "peek.field.emotion": "Mood",
+    "peek.editMode": "Editing",
+    "peek.editMemoryHint": "Saving rebuilds this memory's keyword / vector indexes; separate tags with commas.",
+    "peek.editJournalHint": "Type, title, tags and mood are written immediately on save.",
+    "peek.tagsHint": "Comma separated",
+    "peek.emotionHint": "1-5, optional",
+    "peek.scopeLocked": "Scope cannot be changed here after creation",
+    "peek.noChanges": "No changes",
+    "peek.changedItems": "Saved {count} field(s)",
+    "peek.empathyTitle": "Empathy event #{id}",
+    "peek.empathySettings": "Empathy pipeline settings",
+    "peek.empathySettingsHint": "These values stay in sync with the feature page and apply immediately after saving.",
+    "peek.stages": "Stages",
+    "peek.attributes": "Attributes",
+    "peek.basics": "Basics",
+    "peek.neighbors": "One-hop neighbors",
+    "peek.causes": "Cause cues",
+    "peek.guidance": "Tone guidance",
+    "peek.umo": "Session UMO",
+    "peek.intensity": "Intensity",
+    "peek.temperature": "Empathy temperature",
+    "peek.minIntensity": "Intensity threshold",
+    "peek.maxChars": "Max injected chars",
+    "peek.enabled": "Pipeline",
+    "peek.stageIdentify": "① Emotion identification",
+    "peek.stageUnderstand": "② Cause understanding",
+    "peek.stageEmpathize": "③ Cognitive empathy",
+    "kind.fact": "Fact",
+    "kind.insight": "Insight",
+    "kind.preference": "Preference",
+    "kind.journal": "Journal",
+    "kind.episode": "Episode",
     "errors.bridgeMissing": "Plugin page bridge SDK not loaded: reload the plugin or refresh the page",
     "errors.requestFailed": "Request failed",
     "empty.none": "No data",
@@ -969,7 +1087,9 @@ const state = {
   memories: {
     offset: 0,
     limit: 20,
-    status: "all",
+    // 默认「正式记忆 + 全部类型」：status 仍收敛到 active（原料与已遗忘不入默认视图），
+    // kind 不预设叙事/事实——两类记忆默认都展示（与 index.html 的 selected 保持同步）。
+    status: "active",
     kind: "",
     keyword: "",
     sort: "created_desc",
@@ -1250,11 +1370,12 @@ function paintTable(target, entry) {
       const classes = [clickable ? "sortable" : "", column.className || ""].filter(Boolean).join(" ");
       const cls = classes ? ` class="${classes}"` : "";
       const attr = clickable ? ` data-sort-col="${index}"` : "";
+      const titleAttr = column.title ? ` title="${esc(column.title)}"` : "";
       const mark =
         clickable && index === sortIndex
           ? `<span class="sort-mark">${direction === "desc" ? "▼" : "▲"}</span>`
           : "";
-      return `<th${cls}${attr}>${esc(column.title)}${mark}</th>`;
+      return `<th${cls}${attr}${titleAttr} scope="col">${esc(column.title)}${mark}</th>`;
     })
     .join("");
   const body = data
@@ -1397,7 +1518,9 @@ async function loadOverview(force = false) {
           title: "内容",
           className: "content",
           render: (row) =>
-            `<span class="clickable" data-memory="${esc(row.id)}">${esc(truncate(row.content, 110))}</span>`,
+            `<span class="clickable" data-memory="${esc(row.id)}" title="${esc(
+              row.content
+            )}">${esc(truncate(row.content, 110))}</span>`,
         },
         { title: "类型", render: (row) => kindPill(row.kind) },
         { title: "来源", key: "source" },
@@ -1443,6 +1566,10 @@ const DOMAIN_TITLES = {
   tiers: "domain.tiers",
   worldbook: "domain.worldbook",
   fusion: "domain.fusion",
+  rivermemo: "domain.rivermemo",
+  flow: "domain.flow",
+  metis: "domain.metis",
+  splitter: "domain.splitter",
 };
 
 function featureStatusPill(item) {
@@ -1459,6 +1586,7 @@ function featureStatusPill(item) {
 function renderFeatureItem(item) {
   // 「需重载」与「环境不支持」两类不允许在页面上直接切换：
   // 前者切了也要重载才生效，后者切了会立刻被能力解析回退，徒增困惑。
+  // switchless（无开关设置组，如 runtime）只渲染说明与设置面板。
   const locked = item.status === "needs_reload" || item.status === "runtime_unsupported";
   const blocked = (item.blocked_by || []).length
     ? `<div class="blocked">${esc(`${t("features.blockedBy")}：${item.blocked_by.join("、")}`)}</div>`
@@ -1471,21 +1599,25 @@ function renderFeatureItem(item) {
         state.featuresOpenSettings.has(item.key) ? t("features.settingsOpen") : t("features.settings")
       )}</button>`
     : "";
+  const pill = item.switchless ? "" : featureStatusPill(item);
+  const toggle = item.switchless
+    ? ""
+    : `<label class="switch">
+          <input type="checkbox" data-feature="${esc(item.key)}"
+            ${item.enabled ? "checked" : ""} ${locked ? "disabled" : ""} />
+          <span class="track"></span><span class="thumb"></span>
+        </label>`;
   return `
     <div class="feature-item">
       <div class="info">
-        <div class="name">${esc(item.title)} ${featureStatusPill(item)}
+        <div class="name">${esc(item.title)}${pill ? " " + pill : ""}
           <span class="key">${esc(item.key)}</span></div>
         <div class="desc">${esc(item.description || "")}</div>
         ${blocked}
       </div>
       <div class="ops">
         ${settingsBtn}
-        <label class="switch">
-          <input type="checkbox" data-feature="${esc(item.key)}"
-            ${item.enabled ? "checked" : ""} ${locked ? "disabled" : ""} />
-          <span class="track"></span><span class="thumb"></span>
-        </label>
+        ${toggle}
       </div>
     </div>`;
 }
@@ -1558,8 +1690,20 @@ function renderFeatureGroups(items) {
     groups.get(domain).push(item);
   });
 
+  // 分组顺序：沿用后端能力清单的声明顺序，只把「对话分段」挪到
+  // 「主动交互」之后、「拟人化学习」之前——分段属于回复发送链路，
+  // 放在学习类能力之前更符合阅读顺序。
+  const domainOrder = [...groups.keys()];
+  const splitterIndex = domainOrder.indexOf("splitter");
+  if (splitterIndex >= 0) {
+    domainOrder.splice(splitterIndex, 1);
+    const proactiveIndex = domainOrder.indexOf("proactive");
+    domainOrder.splice(proactiveIndex >= 0 ? proactiveIndex + 1 : 0, 0, "splitter");
+  }
+
   const blocks = [];
-  groups.forEach((groupItems, domain) => {
+  domainOrder.forEach((domain) => {
+    const groupItems = groups.get(domain) || [];
     const title = DOMAIN_TITLES[domain] ? t(DOMAIN_TITLES[domain]) : domain;
     const open = !state.featuresClosedGroups.has(domain);
     blocks.push(`
@@ -1756,27 +1900,47 @@ function memoryColumns() {
       title: "内容",
       className: "content",
       render: (row) =>
-        `<span class="clickable" data-memory="${esc(row.id)}">${esc(truncate(row.content, 150))}</span>`,
+        `<span class="clickable" data-memory="${esc(row.id)}" title="${esc(
+          row.content
+        )}">${esc(truncate(row.content, 150))}</span>`,
     },
-    { title: "类型", render: (row) => kindPill(row.kind) },
     {
-      title: "状态",
-      render: (row) =>
-        `<span class="pill ${memoryStatusPill(row.status)}">${esc(
-          t(`status.${row.status}`, row.status)
-        )}</span>`,
+      // 类型 / 状态 / 层级合并：三种徽标本来就是同一层过滤信息，
+      // 拆成三列会把正文压成每行几个字；完整字段在详情面板里仍可查
+      title: "类型",
+      className: "cell-type",
+      render: (row) => {
+        const tier = tierOf(row);
+        // 归档 / 已遗忘的层级必然是 archive，再挂一个「归档」徽标只是重复噪声
+        const showTier = !["archived", "forgotten"].includes(row.status) && tier !== "archive";
+        return `<div class="cell-pills">${kindPill(row.kind)}<span class="pill ${memoryStatusPill(
+          row.status
+        )}">${esc(t(`status.${row.status}`, row.status))}</span>${
+          showTier ? tierPill(tier) : ""
+        }</div>`;
+      },
     },
-    { title: "发送者", render: (row) => esc(row.sender_name || row.sender_id || "—") },
-    { title: "层级", render: (row) => tierPill(tierOf(row)) },
-    { title: "来源", key: "source" },
-    { title: "作用域", render: (row) => `<span class="muted">${esc(row.scope)}</span>` },
+    {
+      // 发送者 + 作用域合并，详情面板仍保留完整字段
+      title: "归属",
+      render: (row) =>
+        `<div class="cell-stack"><span>${esc(
+          row.sender_name || row.sender_id || "—"
+        )}</span><span class="cell-sub mono" title="${esc(row.scope || "")}">${esc(
+          row.scope || ""
+        )}</span></div>`,
+    },
     {
       title: "重要度",
       className: "num",
-      render: (row) => `<span class="${valClass(row.importance)}">${esc(num(row.importance))}</span>`,
+      render: (row) =>
+        `<div class="cell-stack cell-stack-end"><span class="${valClass(
+          row.importance
+        )}">${esc(num(row.importance))}</span><span class="cell-sub">访问 ${
+          row.access_count ?? 0
+        }</span></div>`,
       sortValue: (row) => Number(row.importance || 0),
     },
-    { title: "访问", className: "num", key: "access_count" },
     {
       title: "创建",
       className: "num",
@@ -1872,17 +2036,18 @@ function journalColumns() {
     },
     { title: "#", key: "id", className: "num" },
     {
-      title: t("journals.titleField"),
-      className: "title-cell",
-      // 标题与内容都可点开侧滑详情（编辑/删除在面板头部，行内按钮保持原样）
-      render: (row) =>
-        `<span class="clickable" data-journal="${esc(row.id)}">${esc(row.title || "—")}</span>`,
-    },
-    {
-      title: t("journals.content"),
+      // 标题 + 摘要合并：标题是找记录的入口，正文留在同一格第二行，
+      // 既保留可读性，也不再让正文列把类型/标签/操作挤到屏幕外
+      title: t("journals.record"),
       className: "content",
       render: (row) =>
-        `<span class="clickable" data-journal="${esc(row.id)}">${esc(row.content)}</span>`,
+        `<div class="cell-stack">
+          <span class="cell-title clickable" data-journal="${esc(row.id)}">${esc(
+            row.title || "—"
+          )}</span>
+          <span class="cell-sub clickable" data-journal="${esc(row.id)}"
+            title="${esc(row.content)}">${esc(truncate(row.content, 120))}</span>
+        </div>`,
     },
     {
       title: t("journals.type"),
@@ -1891,7 +2056,7 @@ function journalColumns() {
         `<span class="pill jt-${esc(row.type || "")}">${esc(journalTypeLabel(row.type))}</span>`,
     },
     {
-      title: t("journals.tags"),
+      title: t("journals.tagsColumn"),
       render: (row) => {
         const tags = Array.isArray(row.tags) ? row.tags : [];
         return tags.length
@@ -1899,7 +2064,11 @@ function journalColumns() {
           : "—";
       },
     },
-    { title: t("journals.emotion"), className: "num", render: (row) => esc(row.emotion || "—") },
+    {
+      title: t("journals.emotionColumn"),
+      className: "num",
+      render: (row) => esc(row.emotion || "—"),
+    },
     {
       title: t("journals.createdAt"),
       className: "num",
@@ -2147,7 +2316,9 @@ async function loadWeeklies() {
           title: "内容",
           className: "content",
           render: (row) =>
-            `<span class="clickable" data-weekly="${esc(row.id)}">${esc(row.content)}</span>`,
+            `<span class="clickable" data-weekly="${esc(row.id)}" title="${esc(
+              row.content
+            )}">${esc(truncate(row.content, 160))}</span>`,
         },
         { title: "重要度", className: "num", render: (row) => esc(num(row.importance)) },
         { title: "作用域", render: (row) => `<span class="muted">${esc(row.scope)}</span>` },
@@ -2217,7 +2388,14 @@ async function loadReviews() {
       target,
       [
         { title: "#", key: "id", className: "num" },
-        { title: "内容", className: "content", render: (row) => esc(row.summary || "") },
+        {
+          title: "内容",
+          className: "content",
+          render: (row) =>
+            `<span title="${esc(row.summary || "")}">${esc(
+              truncate(row.summary || "", 180)
+            )}</span>`,
+        },
         { title: "来源", key: "origin" },
         { title: "作用域", render: (row) => `<span class="muted">${esc(row.scope || "")}</span>` },
         {
@@ -2787,13 +2965,14 @@ function peekPanelFill(titleHtml, parts = {}) {
   $("peek-body").innerHTML = parts.body || "";
 }
 
-function openPeekPanel() {
+function openPeekPanel(wide = false) {
   // 快速「关闭 → 再打开」时取消未播完的退场回调，别把刚打开的面板藏掉
   window.clearTimeout(peekCloseTimer);
   const panel = $("peek-panel");
   const overlay = $("peek-overlay");
   panel.classList.remove("closing");
   overlay.classList.remove("closing");
+  panel.classList.toggle("wide", Boolean(wide));
   panel.hidden = false;
   overlay.hidden = false;
   panel.setAttribute("aria-hidden", "false");
@@ -2817,6 +2996,7 @@ function closePeekPanel() {
     overlay.hidden = true;
     panel.setAttribute("aria-hidden", "true");
     panel.setAttribute("inert", "");
+    panel.classList.remove("wide");
     peekPanelFill("—");
   };
   const onEnd = (event) => {
@@ -2889,13 +3069,99 @@ function reRenderPeek() {
   if (type === "memory") renderMemoryPeek(item);
   else if (type === "journal") renderJournalPeek(item);
   else if (type === "weekly") renderWeeklyPeek(item);
+  else if (type === "empathy") renderEmpathyPeek(item);
+  else if (type === "empathy-config") renderEmpathyConfigPeek(item.config || {});
+  else if (type === "graph-node") renderGraphNodePeek(item);
+}
+
+function memoryKindLabel(kind) {
+  const key = `kind.${kind}`;
+  const text = t(key);
+  return text === key ? String(kind || "—") : text;
+}
+
+const MEMORY_STATUS_CHOICES = ["active", "buffered", "archived", "forgotten"];
+const MEMORY_KIND_CHOICES = ["fact", "insight", "preference", "journal", "episode"];
+
+/** 记忆编辑表单（参考 livingmemory 的结构化编辑：内容 + 属性 + 只读元信息）。 */
+function memoryEditBody(item) {
+  const statusOptions = MEMORY_STATUS_CHOICES.map(
+    (value) =>
+      `<option value="${value}"${item.status === value ? " selected" : ""}>${esc(
+        t(`status.${value}`, value)
+      )}</option>`
+  ).join("");
+  const kindOptions = MEMORY_KIND_CHOICES.map(
+    (value) =>
+      `<option value="${value}"${item.kind === value ? " selected" : ""}>${esc(
+        memoryKindLabel(value)
+      )}（${value}）</option>`
+  ).join("");
+  const importance = Number(item.importance || 0);
+  const confidence = Number(item.confidence || 0);
+  const tags = Array.isArray(item.tags) ? item.tags.join(", ") : "";
+  return `
+    <div class="peek-edit-bar">
+      <span>${esc(t("peek.editMode"))} · #${esc(item.id)}</span>
+      <span class="mono">${esc(item.scope || "")}</span>
+    </div>
+    ${peekSection(
+      t("peek.content"),
+      `<textarea class="peek-textarea" id="peek-edit-content" rows="8">${esc(item.content || "")}</textarea>
+       <p class="peek-hint">${esc(t("peek.editMemoryHint"))}</p>`
+    )}
+    ${peekSection(
+      t("peek.attributes"),
+      `<div class="peek-form-grid">
+        <label class="field"><span>${esc(t("peek.field.status"))}</span>
+          <select id="peek-edit-status">${statusOptions}</select></label>
+        <label class="field"><span>${esc(t("peek.field.kind"))}</span>
+          <select id="peek-edit-kind">${kindOptions}</select></label>
+        <label class="field peek-field-wide"><span>${esc(t("peek.field.importance"))}</span>
+          <div class="peek-slider">
+            <input type="range" id="peek-edit-importance" min="0" max="1" step="0.01" value="${importance}" />
+            <span class="peek-slider-value" id="peek-edit-importance-value">${importance.toFixed(2)}</span>
+          </div></label>
+        <label class="field peek-field-wide"><span>${esc(t("peek.field.confidence"))}</span>
+          <div class="peek-slider">
+            <input type="range" id="peek-edit-confidence" min="0" max="1" step="0.01" value="${confidence}" />
+            <span class="peek-slider-value" id="peek-edit-confidence-value">${confidence.toFixed(2)}</span>
+          </div></label>
+        <label class="field peek-field-wide"><span>${esc(t("peek.field.tags"))} · ${esc(
+          t("peek.tagsHint")
+        )}</span>
+          <input type="text" id="peek-edit-tags" value="${esc(tags)}" /></label>
+      </div>`
+    )}
+    ${peekSection(
+      t("peek.metadata"),
+      `<div class="peek-readonly">
+        ${[
+          [t("peek.field.source"), item.source],
+          [t("peek.field.scope"), item.scope],
+          [t("peek.field.senderId"), item.sender_id || "—"],
+          [t("peek.field.senderName"), item.sender_name || "—"],
+          [t("peek.field.createdAt"), fmtTime(item.created_at)],
+          [t("peek.field.updatedAt"), item.updated_at ? fmtTime(item.updated_at) : "—"],
+          [t("peek.field.accessCount"), item.access_count ?? 0],
+          [t("peek.field.originUmo"), item.origin_umo || "—"],
+        ]
+          .map(
+            ([label, value]) =>
+              `<div class="peek-meta-item"><span class="peek-meta-label">${esc(
+                label
+              )}</span><span class="peek-meta-value">${esc(value)}</span></div>`
+          )
+          .join("")}
+      </div>`
+    )}`;
 }
 
 function renderMemoryPeek(item) {
   const editing = peekState.isEditing;
   const meta = peekMetaGrid([
     [t("peek.field.status"), t(`status.${item.status}`, item.status)],
-    [t("peek.field.kind"), item.kind],
+    [t("peek.field.kind"), memoryKindLabel(item.kind)],
     [t("peek.field.source"), item.source],
     [t("peek.field.scope"), item.scope],
     [t("peek.field.importance"), num(item.importance)],
@@ -2910,21 +3176,143 @@ function renderMemoryPeek(item) {
     [t("peek.field.senderName"), item.sender_name || "—"],
     [t("peek.field.originUmo"), item.origin_umo || "—"],
   ]);
+  const overview =
+    `<div class="peek-stat-row">
+      <div class="peek-stat"><div class="label">${esc(t("peek.field.importance"))}</div><div class="value">${esc(
+        num(item.importance)
+      )}</div></div>
+      <div class="peek-stat"><div class="label">${esc(t("peek.field.confidence"))}</div><div class="value">${esc(
+        num(item.confidence)
+      )}</div></div>
+      <div class="peek-stat"><div class="label">${esc(t("peek.field.accessCount"))}</div><div class="value">${esc(
+        item.access_count ?? 0
+      )}</div></div>
+    </div>`;
   peekPanelFill(tpl(t("peek.memoryTitle"), { id: item.id }), {
     badges: peekBadges([
       [memoryStatusPill(item.status), t(`status.${item.status}`, item.status)],
-      ["info", item.kind],
+      ["info", memoryKindLabel(item.kind)],
       ["off", tpl(t("peek.importance"), { value: num(item.importance) })],
     ]),
     actions: peekActionButtons(editing),
     body: editing
-      ? peekEditSection(item.content)
-      : peekSection(t("peek.content"), `<pre class="peek-content">${esc(item.content)}</pre>`) +
+      ? memoryEditBody(item)
+      : overview +
+        peekSection(t("peek.content"), `<pre class="peek-content">${esc(item.content)}</pre>`) +
         peekSection(t("peek.metadata"), meta),
+  });
+  if (editing) bindMemoryEditPreview();
+}
+
+function bindMemoryEditPreview() {
+  [
+    ["peek-edit-importance", "peek-edit-importance-value"],
+    ["peek-edit-confidence", "peek-edit-confidence-value"],
+  ].forEach(([sliderId, valueId]) => {
+    const slider = $(sliderId);
+    const value = $(valueId);
+    if (!slider || !value) return;
+    const sync = () => {
+      value.textContent = Number(slider.value).toFixed(2);
+    };
+    slider.addEventListener("input", sync);
+    sync();
   });
 }
 
+function renderEvolutionPeek(item) {
+  const kindText =
+    item.kind === "milestone" ? "里程碑" : item.label || item.kind || "事件";
+  const deltas = Object.entries(item.delta_labels || {});
+  const meta = peekMetaGrid([
+    [t("peek.evolution.experience"), item.experience || "—"],
+    [t("peek.field.kind"), kindText],
+    [t("peek.field.createdAt"), fmtTime(item.created_at)],
+    [t("peek.field.confidence"), num(item.confidence)],
+  ]);
+  const drift = deltas.length
+    ? `<div class="peek-stat-row">${deltas
+        .map(
+          ([axis, value]) =>
+            `<div class="peek-stat"><div class="label">${esc(axis)}</div><div class="value">${esc(
+              signed(value)
+            )}</div></div>`
+        )
+        .join("")}</div>`
+    : `<p class="muted">${esc(t("peek.evolution.noDeltas"))}</p>`;
+  peekPanelFill(tpl(t("peek.evolutionTitle"), { id: item.id }), {
+    badges: peekBadges([
+      [item.kind === "milestone" ? "warn" : "info", kindText],
+      ["off", item.experience || "shift"],
+      ["off", tpl(t("peek.evolution.confidence"), { value: num(item.confidence) })],
+    ]),
+    body:
+      meta +
+      peekSection(t("peek.evolution.deltas"), drift) +
+      peekSection(t("peek.content"), `<pre class="peek-content">${esc(item.summary || "—")}</pre>`),
+  });
+}
+
+function journalEditBody(entry) {
+  const type = JOURNAL_TYPES.includes(entry.type) ? entry.type : JOURNAL_TYPES[0];
+  const tagsText = Array.isArray(entry.tags) ? entry.tags.join(", ") : String(entry.tags ?? "");
+  return `
+    <div class="peek-edit-bar">
+      <span>${esc(t("peek.editMode"))} · #${esc(entry.id)}</span>
+      <span class="mono">${esc(entry.scope || "")}</span>
+    </div>
+    ${peekSection(
+      t("peek.basics"),
+      `<div class="peek-form-grid">
+        <label class="field"><span>${esc(t("journals.type"))}</span>
+          <select id="peek-jr-type">${JOURNAL_TYPES.map(
+            (value) =>
+              `<option value="${value}"${value === type ? " selected" : ""}>${esc(
+                journalTypeLabel(value)
+              )}</option>`
+          ).join("")}</select></label>
+        <label class="field"><span>${esc(t("journals.emotion"))}</span>
+          <select id="peek-jr-emotion">
+            <option value="">—</option>
+            ${[1, 2, 3, 4, 5]
+              .map(
+                (value) =>
+                  `<option value="${value}"${
+                    String(entry.emotion || "") === String(value) ? " selected" : ""
+                  }>${value}</option>`
+              )
+              .join("")}
+          </select></label>
+        <label class="field peek-field-wide"><span>${esc(t("journals.titleField"))}</span>
+          <input type="text" id="peek-jr-title" value="${esc(entry.title || "")}"
+            placeholder="${esc(t("journals.titleHint"))}" /></label>
+        <label class="field peek-field-wide"><span>${esc(t("journals.tags"))}</span>
+          <input type="text" id="peek-jr-tags" value="${esc(tagsText)}" /></label>
+      </div>`
+    )}
+    ${peekSection(
+      t("peek.content"),
+      `<textarea class="peek-textarea" id="peek-edit-content" rows="9">${esc(
+        entry.content || ""
+      )}</textarea>
+       <p class="peek-hint">${esc(t("peek.editJournalHint"))}</p>`
+    )}
+    ${peekSection(
+      t("peek.metadata"),
+      `<div class="peek-readonly">
+        <div class="peek-meta-item"><span class="peek-meta-label">${esc(
+          t("peek.field.scope")
+        )}</span><span class="peek-meta-value">${esc(entry.scope || "—")}</span></div>
+        <div class="peek-meta-item"><span class="peek-meta-label">${esc(
+          t("peek.field.createdAt")
+        )}</span><span class="peek-meta-value">${esc(fmtTime(entry.created_at))}</span></div>
+      </div>
+      <p class="peek-hint">${esc(t("peek.scopeLocked"))}</p>`
+    )}`;
+}
+
 function renderJournalPeek(entry) {
+  const editing = peekState.isEditing;
   const meta = peekMetaGrid([
     [t("peek.field.title"), entry.title || t("peek.untitled")],
     [t("peek.field.kind"), journalTypeLabel(entry.type)],
@@ -2938,18 +3326,18 @@ function renderJournalPeek(entry) {
       [`jt-${entry.type || "weekly"}`, journalTypeLabel(entry.type)],
       entry.emotion ? ["info", tpl(t("peek.emotion"), { value: entry.emotion })] : null,
     ]),
-    // 现实桥的编辑沿用既有表单（modal 在抽屉之上），面板这里只提供入口
-    actions: peekActionButtons(false),
-    body:
-      peekSection(
-        t("peek.field.title"),
-        `<pre class="peek-content">${esc(entry.title || t("peek.untitled"))}</pre>`
-      ) +
-      peekSection(
-        t("peek.content"),
-        `<pre class="peek-content">${esc(entry.content || t("peek.empty"))}</pre>`
-      ) +
-      peekSection(t("peek.metadata"), meta),
+    actions: peekActionButtons(editing),
+    body: editing
+      ? journalEditBody(entry)
+      : peekSection(
+          t("peek.field.title"),
+          `<pre class="peek-content">${esc(entry.title || t("peek.untitled"))}</pre>`
+        ) +
+        peekSection(
+          t("peek.content"),
+          `<pre class="peek-content">${esc(entry.content || t("peek.empty"))}</pre>`
+        ) +
+        peekSection(t("peek.metadata"), meta),
   });
 }
 
@@ -2974,6 +3362,197 @@ function renderWeeklyPeek(item) {
   });
 }
 
+/* --------------------- 共情事件详情 / 管线设置侧滑 --------------------- */
+
+const empathyState = { items: [], config: {} };
+
+function empathyStagesText(item) {
+  const stages = Array.isArray(item.stages) ? item.stages : [];
+  const map = {
+    identify: t("peek.stageIdentify"),
+    understand: t("peek.stageUnderstand"),
+    empathize: t("peek.stageEmpathize"),
+  };
+  return stages.map((stage) => map[stage] || stage).join(" · ") || "—";
+}
+
+function renderEmpathyPeek(item) {
+  const intense = Number(item.intensity || 0);
+  peekPanelFill(tpl(t("peek.empathyTitle"), { id: item.id }), {
+    badges: peekBadges([
+      [["开心", "感激", "喜悦"].includes(item.emotion) ? "on" : "warn", item.emotion || "—"],
+      ["info", tpl(t("peek.intensity"), {}) + " " + intense.toFixed(2)],
+      ["off", (item.sender_name || item.sender_id || "—")],
+    ]),
+    actions: "",
+    body:
+      `<div class="peek-stat-row">
+        <div class="peek-stat"><div class="label">${esc(t("peek.field.emotion"))}</div><div class="value">${esc(
+          item.emotion || "—"
+        )}</div></div>
+        <div class="peek-stat"><div class="label">${esc(t("peek.intensity"))}</div><div class="value">${esc(
+          intense.toFixed(2)
+        )}</div></div>
+        <div class="peek-stat"><div class="label">${esc(t("peek.stages"))}</div><div class="value" style="font-size:13px">${esc(
+          empathyStagesText(item)
+        )}</div></div>
+      </div>` +
+      peekSection(
+        t("peek.guidance"),
+        `<pre class="peek-content">${esc(item.guidance || t("peek.empty"))}</pre>`
+      ) +
+      peekSection(
+        t("peek.causes"),
+        (item.causes || []).length
+          ? `<div class="peek-neighbor-list">${item.causes
+              .map((cause) => `<span class="peek-neighbor">${esc(cause)}</span>`)
+              .join("")}</div>`
+          : `<span class="muted">—</span>`
+      ) +
+      peekSection(
+        t("peek.metadata"),
+        `<div class="peek-readonly">
+          <div class="peek-meta-item"><span class="peek-meta-label">${esc(
+            t("peek.field.senderName")
+          )}</span><span class="peek-meta-value">${esc(item.sender_name || "—")}</span></div>
+          <div class="peek-meta-item"><span class="peek-meta-label">${esc(
+            t("peek.field.senderId")
+          )}</span><span class="peek-meta-value">${esc(item.sender_id || "—")}</span></div>
+          <div class="peek-meta-item"><span class="peek-meta-label">${esc(
+            t("peek.umo")
+          )}</span><span class="peek-meta-value">${esc(item.umo || "—")}</span></div>
+          <div class="peek-meta-item"><span class="peek-meta-label">${esc(
+            t("peek.field.createdAt")
+          )}</span><span class="peek-meta-value">${esc(fmtTime(item.created_at))}</span></div>
+        </div>`
+      ),
+  });
+}
+
+function openEmpathyDetail(id) {
+  const item = (empathyState.items || []).find((entry) => String(entry.id) === String(id));
+  if (!item) {
+    toast(t("peek.gone"), "warn");
+    return;
+  }
+  peekState.type = "empathy";
+  peekState.item = item;
+  peekState.isEditing = false;
+  renderEmpathyPeek(item);
+  openPeekPanel(false);
+}
+
+function empathyConfigBody(config) {
+  const temperature = Math.round(Number(config.temperature ?? 0.55) * 100);
+  const minIntensity = Math.round(Number(config.min_intensity ?? 0.35) * 100);
+  const stages = [
+    ["stage_identify", t("peek.stageIdentify"), "empathy.stage_identify"],
+    ["stage_understand", t("peek.stageUnderstand"), "empathy.stage_understand"],
+    ["stage_empathize", t("peek.stageEmpathize"), "empathy.stage_empathize"],
+  ];
+  return `
+    <div class="peek-edit-bar">
+      <span>${esc(t("peek.editMode"))}</span>
+      <span class="mono">empathy</span>
+    </div>
+    ${peekSection(
+      t("peek.stages"),
+      `<div class="peek-stage-list">${stages
+        .map(
+          ([field, label, key]) => `
+          <div class="peek-stage-row">
+            <div>
+              <div class="name">${esc(label)}</div>
+              <div class="desc">${esc(key)}</div>
+            </div>
+            <label class="switch"><input type="checkbox" data-empathy-field="${esc(field)}" ${
+            config[field] ? "checked" : ""
+          } /><span class="track"></span><span class="thumb"></span></label>
+          </div>`
+        )
+        .join("")}</div>`
+    )}
+    ${peekSection(
+      t("peek.temperature"),
+      `<div class="peek-slider">
+        <input type="range" id="peek-empathy-temperature" min="0" max="100" step="1" value="${temperature}" />
+        <span class="peek-slider-value" id="peek-empathy-temperature-value">${(temperature / 100).toFixed(2)}</span>
+      </div>
+      <p class="peek-hint">低 = 克制理性，高 = 温暖陪伴。</p>`
+    )}
+    ${peekSection(
+      t("peek.minIntensity"),
+      `<div class="peek-slider">
+        <input type="range" id="peek-empathy-min" min="0" max="100" step="1" value="${minIntensity}" />
+        <span class="peek-slider-value" id="peek-empathy-min-value">${(minIntensity / 100).toFixed(2)}</span>
+      </div>
+      <p class="peek-hint">低于门槛的情绪只留痕、不注入语气指引。</p>`
+    )}
+    ${peekSection(
+      t("peek.maxChars"),
+      `<input type="number" id="peek-empathy-maxchars" min="80" max="1200" step="10"
+        value="${esc(config.max_injected_chars ?? 300)}" />
+       <p class="peek-hint">${esc(t("peek.empathySettingsHint"))}</p>`
+    )}`;
+}
+
+function renderEmpathyConfigPeek(config) {
+  peekPanelFill(t("peek.empathySettings"), {
+    badges: peekBadges([
+      ["info", config.enabled ? t("features.switchOn") : t("features.switchOff")],
+      ["off", `${num(config.temperature ?? 0.55, 2)}`],
+    ]),
+    actions: peekActionButtons(true),
+    body: empathyConfigBody(config || {}),
+  });
+  const bind = (sliderId, valueId) => {
+    const slider = $(sliderId);
+    const value = $(valueId);
+    if (!slider || !value) return;
+    const sync = () => {
+      value.textContent = (Number(slider.value) / 100).toFixed(2);
+    };
+    slider.addEventListener("input", sync);
+    sync();
+  };
+  bind("peek-empathy-temperature", "peek-empathy-temperature-value");
+  bind("peek-empathy-min", "peek-empathy-min-value");
+}
+
+function openEmpathySettings() {
+  peekState.type = "empathy-config";
+  peekState.item = { config: empathyState.config || {} };
+  peekState.isEditing = true;
+  renderEmpathyConfigPeek(peekState.item.config);
+  openPeekPanel(true);
+}
+
+async function peekSaveEmpathy(button) {
+  const item = peekState.item;
+  if (!item || peekState.type !== "empathy-config") return;
+  const stageValues = {};
+  document.querySelectorAll("[data-empathy-field]").forEach((input) => {
+    stageValues[input.dataset.empathyField] = input.checked;
+  });
+  const payload = {
+    ...stageValues,
+    temperature: Number(($("peek-empathy-temperature") || {}).value || 55) / 100,
+    min_intensity: Number(($("peek-empathy-min") || {}).value || 35) / 100,
+    max_injected_chars: Number(($("peek-empathy-maxchars") || {}).value || 300),
+  };
+  if (button) button.disabled = true;
+  try {
+    const result = await apiPost("empathy/config", payload);
+    toast(result.message || t("empathy.saved"), "ok");
+    closePeekPanel();
+    await loadEmpathy();
+  } catch (error) {
+    toast(error.message || String(error), "err");
+  } finally {
+    if (button) button.disabled = false;
+  }
+}
+
 /** 列表刷新后同步抽屉：同一条记录换成新数据，列表里已经没有了就直接关掉。 */
 function syncPeekAfterReload(type, items) {
   if (peekState.type !== type || $("peek-panel").hidden || !peekState.item) return;
@@ -2993,7 +3572,7 @@ async function openMemoryDetail(id) {
     peekState.item = item;
     peekState.isEditing = false;
     renderMemoryPeek(item);
-    openPeekPanel();
+    openPeekPanel(true);
   } catch (error) {
     toast(error.message || String(error), "err");
   }
@@ -3009,7 +3588,7 @@ function openJournalDetail(id) {
   peekState.item = entry;
   peekState.isEditing = false;
   renderJournalPeek(entry);
-  openPeekPanel();
+  openPeekPanel(true);
 }
 
 function openWeeklyDetail(id) {
@@ -3025,13 +3604,9 @@ function openWeeklyDetail(id) {
   openPeekPanel();
 }
 
-/** 抽屉内的「编辑」：记忆/每周总结就地把正文换成文本框，现实桥交给既有表单。 */
+/** 抽屉内的「编辑」：记忆 / 现实桥 / 每周总结统一切换成结构化侧滑编辑。 */
 function peekStartEdit() {
-  if (peekState.type === "journal") {
-    const entry = peekState.item;
-    if (entry) openJournalEditor(entry);
-    return;
-  }
+  if (!peekState.item) return;
   peekState.isEditing = true;
   reRenderPeek();
   const box = $("peek-edit-content");
@@ -3039,34 +3614,88 @@ function peekStartEdit() {
 }
 
 function peekCancelEdit() {
+  // 共情设置没有「详情态」可回退，取消即关闭面板
+  if (peekState.type === "empathy-config") {
+    closePeekPanel();
+    return;
+  }
   peekState.isEditing = false;
   reRenderPeek();
 }
 
 async function peekSaveContent(button) {
   const { type, item } = peekState;
+  if (!item) return;
+  if (type === "empathy-config") {
+    return peekSaveEmpathy(button);
+  }
   const box = $("peek-edit-content");
-  if (!item || !box) return;
+  if (!box) return;
   const content = box.value.trim();
   if (!content) {
     toast(t("peek.needContent"), "warn");
     box.focus();
     return;
   }
-  const endpoint = type === "weekly" ? "weeklies/update" : "memories/update";
   if (button) button.disabled = true;
   try {
-    const result = await apiPost(endpoint, { id: Number(item.id), content });
-    toast(result.message || t("peek.saved"), "ok");
     if (type === "weekly") {
+      const result = await apiPost("weeklies/update", { id: Number(item.id), content });
+      toast(result.message || t("peek.saved"), "ok");
       item.content = content;
       peekState.isEditing = false;
       renderWeeklyPeek(item);
       loadWeeklies();
-    } else {
-      await openMemoryDetail(item.id);
-      loadMemories();
+      return;
     }
+    if (type === "journal") {
+      const payload = {
+        id: Number(item.id),
+        content,
+        entry_type: $("peek-jr-type") ? $("peek-jr-type").value : item.type,
+        title: $("peek-jr-title") ? $("peek-jr-title").value : item.title,
+        tags: $("peek-jr-tags") ? splitList($("peek-jr-tags").value) : item.tags,
+        emotion:
+          $("peek-jr-emotion") && $("peek-jr-emotion").value !== ""
+            ? Number($("peek-jr-emotion").value)
+            : null,
+      };
+      const result = await apiPost("journals/update", payload);
+      toast(result.message || t("peek.saved"), "ok");
+      peekState.isEditing = false;
+      await loadJournals();
+      // 列表刷新会通过 syncPeekAfterReload 换新数据；找不到时回退到本地更新
+      if (peekState.item === item) {
+        Object.assign(item, {
+          content,
+          type: payload.entry_type,
+          title: payload.title,
+          tags: payload.tags,
+          emotion: payload.emotion,
+        });
+        renderJournalPeek(item);
+      }
+      return;
+    }
+    // 记忆：内容 + 属性一次性提交（后端会重建索引）
+    const payload = {
+      id: Number(item.id),
+      content,
+      status: $("peek-edit-status") ? $("peek-edit-status").value : undefined,
+      kind: $("peek-edit-kind") ? $("peek-edit-kind").value : undefined,
+      importance: $("peek-edit-importance")
+        ? Number($("peek-edit-importance").value)
+        : undefined,
+      confidence: $("peek-edit-confidence")
+        ? Number($("peek-edit-confidence").value)
+        : undefined,
+      tags: $("peek-edit-tags") ? splitList($("peek-edit-tags").value) : undefined,
+    };
+    const result = await apiPost("memories/update", payload);
+    toast(result.message || t("peek.saved"), "ok");
+    peekState.isEditing = false;
+    await openMemoryDetail(item.id);
+    loadMemories();
   } catch (error) {
     toast(error.message || String(error), "err");
   } finally {
@@ -3108,18 +3737,150 @@ const GRAPH_COLORS = {
   event: "#e05a5a",
   concept: "#8a7fd4",
   thing: "#4fb3c9",
+  topic: "#78a94b",
+  summary: "#df6d62",
 };
+
+/** 社群轮廓配色：与节点类型色分开，避免「线是类型还是社群」的误读。 */
+const GRAPH_COMMUNITY_COLORS = [
+  "#78a94b",
+  "#2a9e96",
+  "#df6d62",
+  "#c58c2a",
+  "#74868a",
+  "#6684b8",
+  "#b07cc6",
+  "#3f9b8f",
+];
+
+function hexToRgba(hex, alpha) {
+  const value = String(hex || "").replace("#", "");
+  if (!/^[0-9a-fA-F]{6}$/.test(value)) return `rgba(120,119,116,${alpha})`;
+  const number = parseInt(value, 16);
+  return `rgba(${(number >> 16) & 255},${(number >> 8) & 255},${number & 255},${alpha})`;
+}
 
 const graphState = {
   data: null,
-  layout: new Map(), // 归一化坐向 + 外圈标记，按 id 排序保证刷新不抖动
+  positions: new Map(), // 力导向散点世界坐标（0,0 为中心），同数据确定性生成
   view: { scale: 1, offsetX: 0, offsetY: 0 },
   size: { width: 0, height: 0 },
   activeId: null,
   hoverId: null,
   neighbors: new Set(),
+  communities: new Map(),
   drag: { active: false, x: 0, y: 0, moved: false },
+  layer: "tkg",
+  userAdjusted: false, // 用户手动缩放/平移过：尺寸变化时保留视图，不再自动拟合
 };
+
+/**
+ * 社群轮廓分组（空间 k-means）。
+ *
+ * 为什么不直接跑标签传播：知识图谱常有跨话题的枢纽边，标签传播很容易把整张图
+ * 收敛成「1 个社群」，椭圆退化成一个大包围盒。这里按力导向布局后的空间位置分组，
+ * 保证轮廓确实圈住一群视觉上相邻的实体；确定性初始化 + 固定迭代，刷新不抖动。
+ */
+function computeGraphCommunities(nodes, edges) {
+  const list = (nodes || []).filter((node) => node && node.id != null);
+  const result = new Map();
+  if (!list.length) return result;
+  const points = list
+    .map((node) => {
+      const pos = graphState.positions.get(String(node.id));
+      if (!pos) return null;
+      return {
+        id: String(node.id),
+        x: pos.x,
+        y: pos.y,
+        degree: Number(node.degree || 0),
+      };
+    })
+    .filter(Boolean);
+  if (points.length !== list.length) {
+    // 布局尚未生成（首次调用）时先全部归入 0，下一帧布局完成会重算
+    list.forEach((node) => result.set(String(node.id), 0));
+    return result;
+  }
+  const clusterCount = Math.max(1, Math.min(6, Math.round(points.length / 8)));
+  if (clusterCount <= 1) {
+    points.forEach((point) => result.set(point.id, 0));
+    return result;
+  }
+
+  const cx = points.reduce((sum, point) => sum + point.x, 0) / points.length;
+  const cy = points.reduce((sum, point) => sum + point.y, 0) / points.length;
+  // 最远点采样：确定性、覆盖均匀（k-means++ 的简化版）
+  const seeds = [];
+  let first = points.reduce((best, point) =>
+    Math.hypot(point.x - cx, point.y - cy) < Math.hypot(best.x - cx, best.y - cy) ? point : best
+  );
+  seeds.push({ x: first.x, y: first.y });
+  while (seeds.length < clusterCount) {
+    let candidate = points[0];
+    let bestDistance = -1;
+    for (const point of points) {
+      const nearest = Math.min(
+        ...seeds.map((seed) => Math.hypot(point.x - seed.x, point.y - seed.y))
+      );
+      if (nearest > bestDistance) {
+        bestDistance = nearest;
+        candidate = point;
+      }
+    }
+    seeds.push({ x: candidate.x, y: candidate.y });
+  }
+
+  const assignment = new Map();
+  for (let round = 0; round < 18; round += 1) {
+    let changed = false;
+    points.forEach((point) => {
+      let best = 0;
+      let bestDistance = Infinity;
+      seeds.forEach((seed, index) => {
+        const distance = (point.x - seed.x) ** 2 + (point.y - seed.y) ** 2;
+        if (distance < bestDistance) {
+          bestDistance = distance;
+          best = index;
+        }
+      });
+      if (assignment.get(point.id) !== best) {
+        assignment.set(point.id, best);
+        changed = true;
+      }
+    });
+    if (!changed) break;
+    const sums = seeds.map(() => ({ x: 0, y: 0, count: 0 }));
+    points.forEach((point) => {
+      const index = assignment.get(point.id) || 0;
+      sums[index].x += point.x;
+      sums[index].y += point.y;
+      sums[index].count += 1;
+    });
+    sums.forEach((sum, index) => {
+      if (sum.count) {
+        seeds[index].x = sum.x / sum.count;
+        seeds[index].y = sum.y / sum.count;
+      }
+    });
+  }
+
+  // 按簇大小重排编号（C/01 永远是最大簇），颜色分配稳定
+  const sizes = new Map();
+  points.forEach((point) => {
+    const index = assignment.get(point.id) || 0;
+    sizes.set(index, (sizes.get(index) || 0) + 1);
+  });
+  const rank = new Map(
+    [...sizes.entries()]
+      .sort((a, b) => b[1] - a[1] || a[0] - b[0])
+      .map(([index], order) => [index, order])
+  );
+  points.forEach((point) => {
+    result.set(point.id, rank.get(assignment.get(point.id) || 0) ?? 0);
+  });
+  return result;
+}
 
 function graphFont() {
   return 'system-ui, -apple-system, "Segoe UI", "PingFang SC", "Microsoft YaHei", sans-serif';
@@ -3134,46 +3895,186 @@ function graphThemeColor(name, fallback) {
   return value || fallback;
 }
 
-/** 稳定环形布局：按 id 排序后均匀铺在圆周上，孤立节点放到外圈。 */
-function buildGraphLayout(nodes) {
-  const sorted = [...(nodes || [])].sort((a, b) => Number(a.id) - Number(b.id));
-  const layout = new Map();
-  const place = (list, outer) => {
-    const total = list.length || 1;
-    list.forEach((node, index) => {
-      const angle = (Math.PI * 2 * index) / total - Math.PI / 2;
-      layout.set(String(node.id), { ux: Math.cos(angle), uy: Math.sin(angle), outer });
-    });
+/** 确定性伪随机（mulberry32）：同一份数据永远得到同一张布局，刷新不抖动。 */
+function graphRand(seed) {
+  let s = seed >>> 0;
+  return () => {
+    s = (s + 0x6d2b79f5) >>> 0;
+    let t = s;
+    t = Math.imul(t ^ (t >>> 15), t | 1);
+    t ^= t + Math.imul(t ^ (t >>> 7), t | 61);
+    return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
   };
-  place(sorted.filter((node) => Number(node.degree || 0) > 0), false);
-  place(sorted.filter((node) => Number(node.degree || 0) <= 0), true);
-  graphState.layout = layout;
 }
 
-function graphRings() {
-  const half = Math.min(graphState.size.width, graphState.size.height) / 2;
-  const main = Math.max(24, half - 40);
-  return { main, outer: Math.max(main + 12, half - 12) };
+/**
+ * 力导向散点布局（替代旧环形布局）。
+ *
+ * 环形布局把任何结构都画成一个圈——社群、枢纽、连通性全部不可见；
+ * 散点布局用「全对斥力 + 边弹簧 + 向心力」让自然社团浮现，
+ * 孤立节点外环补位不挡主体。迭代数随规模自适应，全程同步有界
+ * （300 节点约数百毫秒），确定性种子保证刷新不重排。
+ */
+function computeScatterLayout(nodes, edges) {
+  const list = (nodes || []).filter((node) => node && node.id != null);
+  const positions = new Map();
+  if (!list.length) {
+    graphState.positions = positions;
+    return positions;
+  }
+  const rand = graphRand(0x5eed1234);
+  const ids = [];
+  for (const node of list) {
+    const key = String(node.id);
+    const angle = rand() * Math.PI * 2;
+    const r = Math.sqrt(rand()) * 90 + 8;
+    positions.set(key, { x: Math.cos(angle) * r, y: Math.sin(angle) * r, vx: 0, vy: 0 });
+    ids.push(key);
+  }
+
+  const degree = new Map();
+  const adjacency = new Map();
+  for (const edge of edges || []) {
+    const a = String(edge.src_entity_id);
+    const b = String(edge.dst_entity_id);
+    if (!positions.has(a) || !positions.has(b) || a === b) continue;
+    degree.set(a, (degree.get(a) || 0) + 1);
+    degree.set(b, (degree.get(b) || 0) + 1);
+    if (!adjacency.has(a)) adjacency.set(a, []);
+    if (!adjacency.has(b)) adjacency.set(b, []);
+    const w = Math.max(0.2, Number(edge.weight) || 0.5);
+    adjacency.get(a).push({ id: b, w });
+    adjacency.get(b).push({ id: a, w });
+  }
+
+  const iterations = ids.length > 140 ? 260 : 340;
+  for (let step = 0; step < iterations; step += 1) {
+    const alpha = 1 - step / iterations;
+    // 斥力：全对（上限 300 节点可接受），高度数节点占据更大空间
+    for (let i = 0; i < ids.length; i += 1) {
+      const pa = positions.get(ids[i]);
+      const da = degree.get(ids[i]) || 0;
+      for (let j = i + 1; j < ids.length; j += 1) {
+        const pb = positions.get(ids[j]);
+        const db = degree.get(ids[j]) || 0;
+        let dx = pa.x - pb.x;
+        let dy = pa.y - pb.y;
+        let d2 = dx * dx + dy * dy;
+        if (d2 < 1e-6) {
+          dx = (rand() - 0.5) * 0.6;
+          dy = (rand() - 0.5) * 0.6;
+          d2 = dx * dx + dy * dy;
+        }
+        const d = Math.sqrt(d2);
+        const repel = ((1500 + 70 * (da + db)) / d2) * alpha;
+        pa.vx += (dx / d) * repel;
+        pa.vy += (dy / d) * repel;
+        pb.vx -= (dx / d) * repel;
+        pb.vy -= (dy / d) * repel;
+      }
+    }
+    // 弹簧：沿边吸引，目标距离随两端度数松弛；权重高的边拉得更紧
+    for (const [id, links] of adjacency) {
+      const pa = positions.get(id);
+      for (const link of links) {
+        if (link.id < id) continue; // 每条边只计一次
+        const pb = positions.get(link.id);
+        const dx = pb.x - pa.x;
+        const dy = pb.y - pa.y;
+        const d = Math.hypot(dx, dy) || 0.01;
+        const desired = 46 + 14 * ((degree.get(id) || 0) + (degree.get(link.id) || 0));
+        const force = (d - desired) * 0.06 * (0.5 + link.w) * alpha;
+        const fx = (dx / d) * force;
+        const fy = (dy / d) * force;
+        pa.vx += fx;
+        pa.vy += fy;
+        pb.vx -= fx;
+        pb.vy -= fy;
+      }
+    }
+    // 向心力 + 阻尼 + 位置积分（单步位移设上限，防炸）
+    for (const id of ids) {
+      const p = positions.get(id);
+      p.vx -= p.x * 0.012 * alpha;
+      p.vy -= p.y * 0.012 * alpha;
+      p.vx *= 0.82;
+      p.vy *= 0.82;
+      p.x += Math.max(-40, Math.min(40, p.vx));
+      p.y += Math.max(-40, Math.min(40, p.vy));
+    }
+  }
+
+  // 孤立节点外环补位：不参与主社团，沿外圈均匀落座
+  const connectedSet = new Set(ids.filter((id) => (degree.get(id) || 0) > 0));
+  const orphans = ids.filter((id) => !connectedSet.has(id)).sort();
+  if (orphans.length) {
+    let maxR = 0;
+    for (const id of connectedSet) {
+      const p = positions.get(id);
+      maxR = Math.max(maxR, Math.hypot(p.x, p.y));
+    }
+    const ring = Math.max(maxR * 1.25, 130);
+    orphans.forEach((id, index) => {
+      const angle = (Math.PI * 2 * index) / orphans.length;
+      const p = positions.get(id);
+      p.x = Math.cos(angle) * ring;
+      p.y = Math.sin(angle) * ring;
+    });
+  }
+  graphState.positions = positions;
+  return positions;
+}
+
+/**
+ * 首屏自适应：整张图缩放平移到画布中央（留出标签空间）。
+ * 自行测量舞台尺寸——不能依赖 ``graphState.size``（那是由 drawGraph 写入的，
+ * 首次 loadGraph 时还是 {0,0}，会让首帧跳过自适应、与第二帧视图不一致）。
+ */
+function fitGraphToStage() {
+  const canvas = $("gp-canvas");
+  const stage = canvas ? canvas.parentElement : null;
+  if (!stage || graphState.positions.size === 0) return;
+  const rect = stage.getBoundingClientRect();
+  const width = Math.max(1, Math.round(rect.width));
+  const height = Math.max(1, Math.round(rect.height));
+  let minX = Infinity;
+  let minY = Infinity;
+  let maxX = -Infinity;
+  let maxY = -Infinity;
+  for (const p of graphState.positions.values()) {
+    minX = Math.min(minX, p.x);
+    maxX = Math.max(maxX, p.x);
+    minY = Math.min(minY, p.y);
+    maxY = Math.max(maxY, p.y);
+  }
+  const pad = 64;
+  const bw = Math.max(1, maxX - minX);
+  const bh = Math.max(1, maxY - minY);
+  const scale = Math.min(
+    2.2,
+    Math.max(0.2, Math.min((width - pad * 2) / bw, (height - pad * 2) / bh))
+  );
+  graphState.view = {
+    scale,
+    offsetX: width / 2 - ((minX + maxX) / 2) * scale,
+    offsetY: height / 2 - ((minY + maxY) / 2) * scale,
+  };
+}
+
+function graphNodeRadius(node) {
+  const degree = Number(node.degree || 0);
+  const mentions = Number(node.mentions || 0);
+  const weight = Number(node.weight || 0);
+  return 4.2 + Math.min(8.5, degree * 0.85 + mentions * 0.12 + weight * 1.2);
 }
 
 function graphNodeScreen(node) {
-  const { width, height } = graphState.size;
-  const rings = graphRings();
-  const layout = graphState.layout.get(String(node.id));
-  const cx = width / 2;
-  const cy = height / 2;
-  let wx = cx;
-  let wy = cy;
-  if (layout) {
-    const radius = layout.outer ? rings.outer : rings.main;
-    wx = cx + layout.ux * radius;
-    wy = cy + layout.uy * radius;
-  }
+  const p = graphState.positions.get(String(node.id));
   const { scale, offsetX, offsetY } = graphState.view;
   return {
-    x: wx * scale + offsetX,
-    y: wy * scale + offsetY,
-    radius: 5 + Math.min(8, Number(node.degree || 0)),
+    x: (p ? p.x : 0) * scale + offsetX,
+    y: (p ? p.y : 0) * scale + offsetY,
+    radius: graphNodeRadius(node) * (0.75 + 0.25 * Math.min(1.5, scale)),
   };
 }
 
@@ -3186,7 +4087,124 @@ function truncateLabel(text, limit = 8) {
   return value.length > limit ? `${value.slice(0, limit)}…` : value;
 }
 
-/** 原生 Canvas 2D 绘图：无任何外部图表库。 */
+/** 关系时间线配色（与图例一一对应）：近 7 天 / 30 天内 / 更早；无时间戳用中性灰。 */
+const GRAPH_RECENCY = {
+  recent: { var: "--red", alpha: 0.8 },
+  normal: { var: "--info", alpha: 0.65 },
+  stale: { var: "--text-faint", alpha: 0.75 },
+  flat: { var: "--graph-edge-flat", alpha: 1 },
+};
+
+function graphEdgeRecency(edge, now) {
+  const from = Number(edge.valid_from || 0);
+  if (!from) return "flat";
+  if (now - from <= 7 * 86400) return "recent";
+  if (now - from <= 30 * 86400) return "normal";
+  return "stale";
+}
+
+function roundRect(ctx, x, y, w, h, r) {
+  ctx.beginPath();
+  ctx.moveTo(x + r, y);
+  ctx.arcTo(x + w, y, x + w, y + h, r);
+  ctx.arcTo(x + w, y + h, x, y + h, r);
+  ctx.arcTo(x, y + h, x, y, r);
+  ctx.arcTo(x, y, x + w, y, r);
+  ctx.closePath();
+}
+
+/**
+ * 标签：参考 livingmemory 的「密实但不打架」观感——不画一个个标签框，
+ * 而是给文字本身描一圈背景色描边；按「焦点 > 邻居 > 悬停 > 高度数」
+ * 优先级争夺屏幕单元格，避免文字互相覆盖。
+ */
+function drawGraphLabels(ctx, nodes, style) {
+  const { width, height, labelBg, textColor, focus, scale } = style;
+  if (scale < 0.3) return;
+  const font = scale < 0.8 ? 10 : 11;
+  const labelFont = `${font}px ${graphFont()}`;
+  const cellW = 68;
+  const cellH = 20;
+  const occupied = new Set();
+  const priorityOf = (node, key) => {
+    if (key === focus || key === graphState.hoverId) return 4;
+    if (graphState.neighbors.has(key)) return 3;
+    if (Number(node.degree || 0) >= 4) return 2;
+    return 1;
+  };
+  const candidates = [];
+  ctx.font = labelFont;
+  for (const node of nodes) {
+    const key = String(node.id);
+    const priority = priorityOf(node, key);
+    // 低缩放时只保留焦点 / 邻居 / 高度数节点，避免一屏糊字
+    if (scale < 0.55 && priority < 3 && Number(node.degree || 0) < 4) continue;
+    if (scale < 0.85 && priority < 2) continue;
+    const pos = graphNodeScreen(node);
+    const text = truncateLabel(graphNodeLabel(node), 22);
+    if (!text) continue;
+    const bw = ctx.measureText(text).width;
+    const bh = font + 4;
+    let bx = pos.x + pos.radius + 6;
+    if (bx + bw > width - 6) bx = pos.x - pos.radius - 6 - bw;
+    const by = pos.y - bh / 2;
+    candidates.push({ text, bx, by, bw, bh, key, priority });
+  }
+  candidates.sort((a, b) => b.priority - a.priority || (a.key < b.key ? -1 : 1));
+  const plans = [];
+  for (const cand of candidates) {
+    let free = true;
+    const x0 = Math.floor(cand.bx / cellW);
+    const x1 = Math.floor((cand.bx + cand.bw) / cellW);
+    const y0 = Math.floor(Math.max(0, cand.by) / cellH);
+    const y1 = Math.floor(Math.min(height, cand.by + cand.bh) / cellH);
+    for (let cx = x0; cx <= x1 && free; cx += 1) {
+      for (let cy = y0; cy <= y1 && free; cy += 1) {
+        if (occupied.has(`${cx},${cy}`)) free = false;
+      }
+    }
+    if (!free) continue;
+    for (let cx = x0; cx <= x1; cx += 1) {
+      for (let cy = y0; cy <= y1; cy += 1) occupied.add(`${cx},${cy}`);
+    }
+    plans.push(cand);
+  }
+  ctx.textAlign = "left";
+  ctx.textBaseline = "middle";
+  ctx.font = labelFont;
+  for (const plan of plans) {
+    const faded = focus && !graphState.neighbors.has(plan.key) && plan.key !== focus;
+    const y = Math.max(8, Math.min(height - 8, plan.by + plan.bh / 2));
+    ctx.globalAlpha = faded ? 0.22 : 1;
+    ctx.lineWidth = 3.2;
+    ctx.strokeStyle = labelBg;
+    ctx.lineJoin = "round";
+    ctx.strokeText(plan.text, plan.bx, y);
+    ctx.fillStyle = textColor;
+    ctx.fillText(plan.text, plan.bx, y);
+  }
+  ctx.globalAlpha = 1;
+}
+
+/** 边的弯曲方向与幅度：由边标识确定，刷新不抖动；避免全部直线像蜘蛛网。 */
+function graphEdgeCurve(edge, a, b) {
+  const key = String(
+    edge.id != null ? edge.id : `${edge.src_entity_id}-${edge.dst_entity_id}-${edge.relation || ""}`
+  );
+  let seed = 0;
+  for (let i = 0; i < key.length; i += 1) seed = (seed * 31 + key.charCodeAt(i)) >>> 0;
+  const dx = b.x - a.x;
+  const dy = b.y - a.y;
+  const distance = Math.hypot(dx, dy) || 1;
+  const bend = (seed % 2 === 0 ? 1 : -1) * (0.045 + (seed % 5) * 0.012) * distance;
+  return {
+    cx: (a.x + b.x) / 2 - (dy / distance) * bend,
+    cy: (a.y + b.y) / 2 + (dx / distance) * bend,
+    distance,
+  };
+}
+
+/** 原生 Canvas 2D 渲染：点阵 + 主网格背景、社群轮廓、弯曲关系边、光晕节点与描边标签。 */
 function drawGraph(data) {
   const canvas = $("gp-canvas");
   const stage = canvas ? canvas.parentElement : null;
@@ -3200,28 +4218,119 @@ function drawGraph(data) {
   const ctx = canvas.getContext("2d");
   if (!ctx) return;
   ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
-  ctx.clearRect(0, 0, width, height);
   graphState.size = { width, height };
 
-  const textColor = graphThemeColor("--text-dim", "#98a1b0");
+  const dim = graphThemeColor("--text-dim", "#98a1b0");
   const accent = graphThemeColor("--accent", "#4c8dff");
+  const dotColor = graphThemeColor("--graph-dot", "rgba(55,53,47,0.16)");
+  const labelBg = graphThemeColor("--graph-label-bg", "rgba(255,255,255,0.92)");
+  const textColor = graphThemeColor("--text", "#37352f");
+  const ringColor = graphThemeColor("--graph-node-ring", "rgba(255,255,255,0.85)");
+  const majorColor = graphThemeColor("--chart-grid", "rgba(55,53,47,0.12)");
   const nodes = (data && data.nodes) || [];
   const edges = (data && data.edges) || [];
 
+  // 背景：点阵 + 每 5 格一条主网格线（livingmemory 的画布坐标系观感）
+  const step = Math.max(20, Math.min(46, 28 * graphState.view.scale));
+  const ox = ((graphState.view.offsetX % step) + step) % step;
+  const oy = ((graphState.view.offsetY % step) + step) % step;
+  ctx.fillStyle = dotColor;
+  for (let x = ox; x < width; x += step) {
+    for (let y = oy; y < height; y += step) {
+      ctx.beginPath();
+      ctx.arc(x, y, 0.8, 0, Math.PI * 2);
+      ctx.fill();
+    }
+  }
+  ctx.strokeStyle = majorColor;
+  ctx.lineWidth = 1;
+  ctx.globalAlpha = 0.5;
+  const major = step * 5;
+  for (let x = ((graphState.view.offsetX % major) + major) % major; x < width; x += major) {
+    ctx.beginPath();
+    ctx.moveTo(x, 0);
+    ctx.lineTo(x, height);
+    ctx.stroke();
+  }
+  for (let y = ((graphState.view.offsetY % major) + major) % major; y < height; y += major) {
+    ctx.beginPath();
+    ctx.moveTo(0, y);
+    ctx.lineTo(width, y);
+    ctx.stroke();
+  }
+  ctx.globalAlpha = 1;
+
   if (nodes.length === 0) {
-    ctx.fillStyle = textColor;
+    ctx.fillStyle = dim;
     ctx.font = `13px ${graphFont()}`;
     ctx.textAlign = "center";
     ctx.textBaseline = "middle";
     ctx.fillText(t("graph.empty"), width / 2, height / 2);
+    updateGraphHud(nodes, edges);
     return;
   }
 
   const nodeMap = new Map(nodes.map((node) => [String(node.id), node]));
   const focus = graphState.activeId;
   const scale = graphState.view.scale;
+  const now = Date.now() / 1000;
+  if (!graphState.communities || graphState.communities.size === 0) {
+    graphState.communities = computeGraphCommunities(nodes, edges);
+  }
 
-  // 边：半透明灰线，缩放 > 1 时才画关系标签
+  // 社群轮廓（虚线椭圆 + C/xx 标记）：先画，压在边和节点下面
+  const communityBoxes = new Map();
+  nodes.forEach((node) => {
+    const key = String(node.id);
+    const community = graphState.communities.get(key) ?? 0;
+    const pos = graphNodeScreen(node);
+    const box = communityBoxes.get(community) || {
+      minX: Infinity,
+      maxX: -Infinity,
+      minY: Infinity,
+      maxY: -Infinity,
+      count: 0,
+    };
+    box.minX = Math.min(box.minX, pos.x);
+    box.maxX = Math.max(box.maxX, pos.x);
+    box.minY = Math.min(box.minY, pos.y);
+    box.maxY = Math.max(box.maxY, pos.y);
+    box.count += 1;
+    communityBoxes.set(community, box);
+  });
+  if (scale > 0.35) {
+    ctx.save();
+    ctx.setLineDash([5, 8]);
+    communityBoxes.forEach((box, community) => {
+      if (box.count < 2) return;
+      const color = GRAPH_COMMUNITY_COLORS[community % GRAPH_COMMUNITY_COLORS.length];
+      const cx = (box.minX + box.maxX) / 2;
+      const cy = (box.minY + box.maxY) / 2;
+      const rx = Math.max(36, (box.maxX - box.minX) / 2 + 26);
+      const ry = Math.max(28, (box.maxY - box.minY) / 2 + 22);
+      ctx.beginPath();
+      ctx.ellipse(cx, cy, rx, ry, 0, 0, Math.PI * 2);
+      ctx.fillStyle = hexToRgba(color, 0.045);
+      ctx.strokeStyle = hexToRgba(color, 0.25);
+      ctx.lineWidth = 1;
+      ctx.fill();
+      ctx.stroke();
+      ctx.setLineDash([]);
+      ctx.fillStyle = hexToRgba(color, 0.9);
+      ctx.font = `600 9px ${graphFont()}`;
+      ctx.textAlign = "left";
+      ctx.textBaseline = "top";
+      ctx.fillText(
+        `C/${String(community + 1).padStart(2, "0")} · ${box.count}`,
+        cx - rx + 10,
+        cy - ry + 8
+      );
+      ctx.setLineDash([5, 8]);
+    });
+    ctx.restore();
+  }
+
+  // 边：弯曲 + 粗细随权重 + 颜色按关系时间线（TKG 层带 valid_from；共现层中性灰）
   edges.forEach((edge) => {
     const src = nodeMap.get(String(edge.src_entity_id));
     const dst = nodeMap.get(String(edge.dst_entity_id));
@@ -3230,46 +4339,80 @@ function drawGraph(data) {
     const b = graphNodeScreen(dst);
     const related =
       focus && graphState.neighbors.has(String(src.id)) && graphState.neighbors.has(String(dst.id));
-    ctx.globalAlpha = focus ? (related ? 0.9 : 0.12) : 0.55;
-    ctx.strokeStyle = focus && related ? accent : "#8b949e";
-    ctx.lineWidth = 0.6 + Math.min(2, Number(edge.weight || 0));
+    const recency = GRAPH_RECENCY[graphEdgeRecency(edge, now)];
+    const curve = graphEdgeCurve(edge, a, b);
+    ctx.globalAlpha = focus ? (related ? Math.max(0.85, recency.alpha) : 0.07) : recency.alpha;
+    ctx.strokeStyle = focus && related ? accent : graphThemeColor(recency.var, "#8b949e");
+    ctx.lineWidth =
+      (0.6 + Math.min(2, Number(edge.weight || 0))) * (0.75 + 0.25 * Math.min(1.5, scale));
+    ctx.lineCap = "round";
     ctx.beginPath();
     ctx.moveTo(a.x, a.y);
-    ctx.lineTo(b.x, b.y);
+    ctx.quadraticCurveTo(curve.cx, curve.cy, b.x, b.y);
     ctx.stroke();
-    if (scale > 1 && edge.relation) {
-      ctx.globalAlpha = focus ? (related ? 0.8 : 0.1) : 0.6;
-      ctx.fillStyle = textColor;
+    if (scale > 1.5 && edge.relation) {
+      ctx.globalAlpha = focus ? (related ? 0.85 : 0.05) : 0.5;
+      ctx.fillStyle = dim;
       ctx.font = `10px ${graphFont()}`;
       ctx.textAlign = "center";
       ctx.textBaseline = "middle";
-      ctx.fillText(truncateLabel(edge.relation, 8), (a.x + b.x) / 2, (a.y + b.y) / 2 - 4);
+      ctx.fillText(
+        truncateLabel(edge.relation, 6),
+        (a.x + 2 * curve.cx + b.x) / 4,
+        (a.y + 2 * curve.cy + b.y) / 4 - 4
+      );
     }
   });
   ctx.globalAlpha = 1;
 
-  // 节点：半径随度数增长，颜色按实体类型映射
+  // 节点：光晕表示「重要/当前焦点」，半径随度数与提及次数增长
   nodes.forEach((node) => {
     const pos = graphNodeScreen(node);
     const key = String(node.id);
     const faded = focus && !graphState.neighbors.has(key);
-    ctx.globalAlpha = faded ? 0.2 : 1;
+    const color = graphColor(node.entity_type);
+    const prominent =
+      Number(node.degree || 0) >= 3 || Number(node.weight || 0) >= 0.7 || key === focus;
+    ctx.globalAlpha = faded ? 0.18 : 1;
+    if (prominent && !faded) {
+      ctx.beginPath();
+      ctx.arc(pos.x, pos.y, pos.radius + (key === focus ? 8 : 5), 0, Math.PI * 2);
+      ctx.fillStyle = hexToRgba(color, key === focus ? 0.18 : 0.09);
+      ctx.fill();
+    }
     ctx.beginPath();
     ctx.arc(pos.x, pos.y, pos.radius, 0, Math.PI * 2);
-    ctx.fillStyle = graphColor(node.entity_type);
+    ctx.fillStyle = color;
     ctx.fill();
-    if (key === focus) {
-      ctx.lineWidth = 2;
-      ctx.strokeStyle = accent;
-      ctx.stroke();
-    }
-    ctx.fillStyle = textColor;
-    ctx.font = `${Math.max(9, Math.min(13, 11 * scale))}px ${graphFont()}`;
-    ctx.textAlign = "center";
-    ctx.textBaseline = "top";
-    ctx.fillText(truncateLabel(graphNodeLabel(node)), pos.x, pos.y + pos.radius + 4);
+    ctx.lineWidth = key === focus || key === graphState.hoverId ? 2.2 : 1.1;
+    ctx.strokeStyle =
+      key === focus || key === graphState.hoverId ? accent : ringColor;
+    ctx.stroke();
   });
   ctx.globalAlpha = 1;
+
+  drawGraphLabels(ctx, nodes, {
+    width,
+    height,
+    labelBg,
+    textColor,
+    focus,
+    scale,
+  });
+  updateGraphHud(nodes, edges);
+}
+
+function updateGraphHud(nodes, edges) {
+  const hud = $("gp-stats");
+  if (!hud) return;
+  if (!nodes || !nodes.length) {
+    hud.textContent = "—";
+    return;
+  }
+  const communities = new Set((graphState.communities || new Map()).values()).size || 1;
+  hud.textContent =
+    `${nodes.length} 节点 · ${(edges || []).length} 关系 · ` +
+    `${communities} 社群 · ${Math.round(graphState.view.scale * 100)}%`;
 }
 
 function graphHitTest(mx, my) {
@@ -3295,6 +4438,9 @@ function showGraphTip(node, clientX, clientY) {
     `<div class="tip-name">${esc(graphNodeLabel(node))}</div>` +
     `<div class="tip-row"><span>类型</span><span>${esc(node.entity_type || "—")}</span></div>` +
     `<div class="tip-row"><span>权重</span><span>${esc(num(node.weight))}</span></div>` +
+    (node.mentions != null
+      ? `<div class="tip-row"><span>提及</span><span>${esc(num(node.mentions))}</span></div>`
+      : "") +
     `<div class="tip-row"><span>证据</span><span>${esc(node.evidence ?? "—")}</span></div>`;
   tip.hidden = false;
   const rect = stage.getBoundingClientRect();
@@ -3339,6 +4485,96 @@ function focusGraphNode(id) {
   drawGraph(data);
 }
 
+/** 节点详情侧滑：沿用记忆 / 现实桥的详情面板模式（参考 livingmemory）。 */
+function renderGraphNodePeek(node) {
+  const data = graphState.data || {};
+  const nodeMap = new Map((data.nodes || []).map((item) => [String(item.id), item]));
+  const key = String(node.id);
+  const links = [];
+  (data.edges || []).forEach((edge) => {
+    const src = String(edge.src_entity_id);
+    const dst = String(edge.dst_entity_id);
+    const otherId = src === key ? dst : dst === key ? src : "";
+    if (!otherId) return;
+    const other = nodeMap.get(otherId);
+    links.push({
+      id: otherId,
+      label: other ? graphNodeLabel(other) : `#${otherId}`,
+      type: other ? other.entity_type : "",
+      relation: edge.relation || "相关",
+      weight: Number(edge.weight || 0),
+    });
+  });
+  const community = (graphState.communities.get(key) ?? 0) + 1;
+  peekPanelFill(esc(graphNodeLabel(node)), {
+    badges: peekBadges([
+      ["info", node.entity_type || "—"],
+      ["off", `C/${String(community).padStart(2, "0")}`],
+      ["off", `${links.length} 条关系`],
+    ]),
+    actions: `<button class="btn" data-graph-locate="${esc(key)}">定位到画布</button>`,
+    body:
+      `<div class="peek-stat-row">
+        <div class="peek-stat"><div class="label">度数</div><div class="value">${esc(
+          node.degree ?? links.length
+        )}</div></div>
+        <div class="peek-stat"><div class="label">权重</div><div class="value">${esc(
+          num(node.weight)
+        )}</div></div>
+        <div class="peek-stat"><div class="label">提及</div><div class="value">${esc(
+          node.mentions ?? "—"
+        )}</div></div>
+      </div>` +
+      peekSection(
+        t("peek.metadata"),
+        `<div class="peek-readonly">
+          <div class="peek-meta-item"><span class="peek-meta-label">类型</span><span class="peek-meta-value">${esc(
+            node.entity_type || "—"
+          )}</span></div>
+          <div class="peek-meta-item"><span class="peek-meta-label">作用域</span><span class="peek-meta-value">${esc(
+            node.scope || "—"
+          )}</span></div>
+          <div class="peek-meta-item"><span class="peek-meta-label">证据</span><span class="peek-meta-value">${esc(
+            node.evidence ?? "—"
+          )}</span></div>
+        </div>`
+      ) +
+      peekSection(
+        t("peek.neighbors"),
+        links.length
+          ? `<div class="peek-neighbor-list">${links
+              .sort((a, b) => b.weight - a.weight)
+              .map(
+                (link) =>
+                  `<span class="peek-neighbor clickable" data-node="${esc(link.id)}" title="${esc(
+                    link.relation
+                  )}"><i class="dot" style="background:${graphColor(
+                    link.type
+                  )};width:7px;height:7px;border-radius:50%;display:inline-block"></i>${esc(
+                    link.label
+                  )}</span>`
+              )
+              .join("")}</div>`
+          : `<span class="muted">暂无相邻实体</span>`
+      ),
+  });
+}
+
+function openGraphNodeDetail(id) {
+  const node = ((graphState.data || {}).nodes || []).find(
+    (item) => String(item.id) === String(id)
+  );
+  if (!node) {
+    toast(t("peek.gone"), "warn");
+    return;
+  }
+  peekState.type = "graph-node";
+  peekState.item = node;
+  peekState.isEditing = false;
+  renderGraphNodePeek(node);
+  openPeekPanel(false);
+}
+
 async function loadGraph() {
   const meta = $("gp-meta");
   const nodesEl = $("gp-nodes");
@@ -3346,17 +4582,22 @@ async function loadGraph() {
   try {
     const umo = $("gp-umo").value.trim();
     const limitNodes = Number($("gp-limit").value) || 120;
-    const data = await apiGet("graph", { umo, limit_nodes: limitNodes });
+    const layer = ($("gp-layer") && $("gp-layer").value) || "tkg";
+    const data = await apiGet("graph", { umo, limit_nodes: limitNodes, layer });
     graphState.data = data;
+    graphState.layer = layer;
     graphState.activeId = null;
     graphState.hoverId = null;
     graphState.neighbors = new Set();
     graphState.view = { scale: 1, offsetX: 0, offsetY: 0 };
+    graphState.userAdjusted = false; // 新数据：尺寸变化时恢复自动拟合
     hideGraphTip();
 
     const stats = data.stats || {};
+    const layerName =
+      data.layer === "tkg" ? t("graph.layerTkg", "时序图谱") : t("graph.layerCooccur", "共现图谱");
     const parts = [
-      `${t("graph.enabled")}：${data.enabled ? t("features.switchOn") : t("features.switchOff")}`,
+      `${layerName}`,
       `${t("graph.nodes")}：${stats.entities ?? 0}`,
       `${t("graph.edges")}：${stats.relations ?? 0}`,
       `作用域：${stats.scopes ?? 0}`,
@@ -3416,15 +4657,62 @@ async function loadGraph() {
       { sortable: true, emptyText: t("graph.empty") }
     );
 
-    buildGraphLayout(nodes);
+    // 散点布局 + 社群发现 + 首屏自适应（替代旧环形布局）
+    computeScatterLayout(nodes, edges);
+    graphState.communities = computeGraphCommunities(nodes, edges);
+    fitGraphToStage();
     drawGraph(data);
-    // 时序图谱附加信息：关系时间线（证据链），失败不影响共现图谱渲染
+    renderGraphLegend(data, data.layer || layer);
+    // 时序图谱附加信息：关系时间线（证据链），失败不影响图谱渲染
     await loadGraphTimeline();
+    // 画布在页面顶部、筛选在下方：点「查询」后把画布滚回视野，
+    // 否则用户停在按钮处看不到上方图谱刷新（block:"nearest" 已可见时不滚动）
+    const stage = document.querySelector(".graph-stage");
+    if (stage && typeof stage.scrollIntoView === "function") {
+      try {
+        stage.scrollIntoView({ block: "nearest", behavior: "smooth" });
+      } catch (error) {
+        /* 老浏览器忽略 */
+      }
+    }
   } catch (error) {
     meta.textContent = "";
     renderError(nodesEl, error);
     renderError(edgesEl, error);
   }
+}
+
+/** 图例：关系时间线配色（仅 TKG 层有意义）+ 节点类型计数。 */
+function renderGraphLegend(data, layer) {
+  const host = $("gp-legend");
+  if (!host) return;
+  host.querySelectorAll("[data-recency]").forEach((node) => {
+    node.hidden = layer !== "tkg";
+  });
+  const typesHost = host.querySelector("[data-legend-types]");
+  if (!typesHost) return;
+  const counts = new Map();
+  for (const node of (data && data.nodes) || []) {
+    const type = String(node.entity_type || "concept").toLowerCase();
+    counts.set(type, (counts.get(type) || 0) + 1);
+  }
+  const sorted = Array.from(counts.entries()).sort((a, b) => b[1] - a[1]);
+  const communities = new Set((graphState.communities || new Map()).values()).size;
+  typesHost.innerHTML =
+    sorted
+      .map(([type, count]) => {
+        const label = t(`graph.type.${type}`, type);
+        return `<span class="legend-chip"><i style="background:${graphColor(
+          type
+        )}"></i>${esc(label)} · ${count}</span>`;
+      })
+      .join("") +
+    (communities
+      ? `<span class="legend-chip"><i style="background:${themeColor(
+          "--text-faint",
+          "#9b9a97"
+        )}"></i>社群 · ${communities}</span>`
+      : "");
 }
 
 function bindGraphCanvas() {
@@ -3446,6 +4734,7 @@ function bindGraphCanvas() {
       view.offsetX = mx - (mx - view.offsetX) * ratio;
       view.offsetY = my - (my - view.offsetY) * ratio;
       view.scale = next;
+      graphState.userAdjusted = true;
       drawGraph(graphState.data);
     },
     { passive: false }
@@ -3472,6 +4761,7 @@ function bindGraphCanvas() {
       graphState.view.offsetY += dy;
       drag.x = event.clientX;
       drag.y = event.clientY;
+      graphState.userAdjusted = true;
       hideGraphTip();
       drawGraph(graphState.data);
       return;
@@ -3503,23 +4793,35 @@ function bindGraphCanvas() {
     if (wasClick) {
       const rect = canvas.getBoundingClientRect();
       const hit = graphHitTest(event.clientX - rect.left, event.clientY - rect.top);
-      if (hit) focusGraphNode(hit.id);
+      if (hit) {
+        focusGraphNode(hit.id);
+        openGraphNodeDetail(hit.id);
+      }
     }
   });
+}
+
+/**
+ * 舞台尺寸变化（窗口缩放 / 侧栏折叠 / 页面首次可见）时重绘。
+ * 用户没有手动缩放平移过（``userAdjusted`` 为假）时**重新自适应**：
+ * 否则「导航进图谱页的自动加载」会用布局过渡态的尺寸拟合一次，
+ * 随后 ResizeObserver 又按旧视图重绘，与显式查询的拟合视图不一致
+ * （同一份数据画出三种画面）。
+ */
+function redrawGraphOnResize() {
+  if (!graphState.data) return;
+  if (!graphState.userAdjusted) fitGraphToStage();
+  drawGraph(graphState.data);
 }
 
 function observeGraphResize() {
   const stage = document.querySelector(".graph-stage");
   if (!stage) return;
   if (typeof ResizeObserver === "function") {
-    const observer = new ResizeObserver(() => {
-      if (graphState.data) drawGraph(graphState.data);
-    });
+    const observer = new ResizeObserver(() => redrawGraphOnResize());
     observer.observe(stage);
   } else {
-    window.addEventListener("resize", () => {
-      if (graphState.data) drawGraph(graphState.data);
-    });
+    window.addEventListener("resize", () => redrawGraphOnResize());
   }
 }
 
@@ -3583,56 +4885,52 @@ function renderMonitorChart(data, chosen) {
   if (!svg) return;
   const series = ((data.series || {})[chosen] || []).slice();
   if (!chosen || series.length === 0) {
-    svg.innerHTML = `<text x="400" y="120" text-anchor="middle">${esc(t("monitor.empty"))}</text>`;
+    drawLineChart(svg, {
+      series: [],
+      labels: [],
+      height: 240,
+      emptyText: t("monitor.empty"),
+    });
     if (legend) legend.textContent = "";
     return;
   }
 
-  const W = 800;
-  const H = 240;
-  const padX = 12;
-  const padTop = 14;
-  const plotBottom = H - 24;
-  const count = series.length;
   const useTotal = metricUsesTotal(chosen);
   const values = series.map((point) => Number(useTotal ? point.total : point.count) || 0);
-  const top = Math.max(...values) > 0 ? Math.max(...values) * 1.1 : 1; // 全 0 时留基线，避免除零
-  const xFor = (index) => (count === 1 ? W / 2 : padX + (index / (count - 1)) * (W - padX * 2));
-  const yFor = (value) => plotBottom - (value / top) * (plotBottom - padTop);
-  const points = values.map((value, index) => `${xFor(index).toFixed(1)},${yFor(value).toFixed(1)}`);
-
-  const grid = [padTop, (padTop + plotBottom) / 2, plotBottom]
-    .map(
-      (y) =>
-        `<line class="grid" x1="${padX}" y1="${y.toFixed(1)}" x2="${W - padX}" y2="${y.toFixed(1)}" />`
-    )
-    .join("");
-
-  const labelIndexes = [...new Set(count === 1 ? [0] : [0, Math.floor((count - 1) / 2), count - 1])];
-  const labels = labelIndexes
-    .map((index) => {
-      const ts = series[index] && series[index].bucket_ts;
-      const anchor = index === 0 ? "start" : index === count - 1 ? "end" : "middle";
-      const x = index === 0 ? padX : index === count - 1 ? W - padX : xFor(index);
-      return `<text x="${x.toFixed(1)}" y="${H - 8}" text-anchor="${anchor}">${esc(fmtTime(ts))}</text>`;
-    })
-    .join("");
-
-  const area = `${padX},${plotBottom} ${points.join(" ")} ${W - padX},${plotBottom}`;
-
-  svg.innerHTML =
-    `<defs><linearGradient id="mt-grad" x1="0" y1="0" x2="0" y2="1">` +
-    `<stop class="stop-a" offset="0%" /><stop class="stop-b" offset="100%" /></linearGradient></defs>` +
-    `${grid}` +
-    `<polygon class="area" points="${area}" />` +
-    `<polyline class="line" points="${points.join(" ")}" />` +
-    `${labels}`;
+  const bucketSeconds = Number(($("mt-bucket") && $("mt-bucket").value) || 3600);
+  const labels = series.map((point) => point.bucket_ts || 0);
+  const accent = themeColor("--accent", "#2383e2");
+  drawLineChart(svg, {
+    series: [
+      {
+        name: chosen,
+        color: accent,
+        values,
+        area: true,
+        width: 2.2,
+      },
+    ],
+    labels,
+    height: 240,
+    zeroLine: false,
+    yTicks: 4,
+    yFormat: fmtCompact,
+    xLabel: (ts) => fmtShortDate(ts, bucketSeconds < 86400),
+    tipTitle: (ts) => fmtTime(ts),
+    emptyText: t("monitor.empty"),
+  });
 
   const sum = values.reduce((acc, value) => acc + value, 0);
+  const peak = values.length ? Math.max(...values) : 0;
+  const average = values.length ? sum / values.length : 0;
   if (legend) {
     legend.innerHTML =
       `<span class="pill info">${esc(chosen)}</span>` +
-      `<span class="muted"> ${esc(useTotal ? "Σ total" : "Σ count")}：${esc(sum)}</span>`;
+      `<span class="muted">${esc(useTotal ? "Σ total" : "Σ count")}：${esc(
+        fmtCompact(sum)
+      )}</span>` +
+      `<span class="muted">峰值：${esc(fmtCompact(peak))}</span>` +
+      `<span class="muted">均值：${esc(fmtCompact(average))}</span>`;
   }
 }
 
@@ -4045,21 +5343,10 @@ function bindEvents() {
     if (event.key === "Enter") $("mem-search").click();
   });
   $("mem-prev").addEventListener("click", () => {
-    // 过滤模式下分页在「本批结果」内进行（见 loadMemoriesFiltered）
-    if (memFilterState.active) {
-      memFilterState.offset = Math.max(0, memFilterState.offset - memFilterState.limit);
-      paintMemoryBatch($("mem-table"));
-      return;
-    }
     state.memories.offset = Math.max(0, state.memories.offset - state.memories.limit);
     loadMemories();
   });
   $("mem-next").addEventListener("click", () => {
-    if (memFilterState.active) {
-      memFilterState.offset += memFilterState.limit;
-      paintMemoryBatch($("mem-table"));
-      return;
-    }
     state.memories.offset += state.memories.limit;
     loadMemories();
   });
@@ -4196,7 +5483,11 @@ function bindEvents() {
       const entry = (state.journalsItems || []).find(
         (item) => String(item.id) === String(editNode.dataset.journalEdit)
       );
-      if (entry) openJournalEditor(entry);
+      if (entry) {
+        // 行内「编辑」与抽屉内「编辑」同一套结构化表单
+        openJournalDetail(entry.id);
+        peekStartEdit();
+      }
     } else if (delNode) {
       const id = delNode.dataset.journalDel;
       confirmRequest(t("journals.delete"), `#${id}`, async () => {
@@ -4399,6 +5690,11 @@ function bindEvents() {
       openMemoryDetail(memoryNode.dataset.memory);
       return;
     }
+    const empathyNode = event.target.closest("[data-empathy]");
+    if (empathyNode) {
+      openEmpathyDetail(empathyNode.dataset.empathy);
+      return;
+    }
     const journalNode = event.target.closest("[data-journal]");
     if (journalNode) {
       openJournalDetail(journalNode.dataset.journal);
@@ -4430,6 +5726,13 @@ function bindEvents() {
     const nodeItem = event.target.closest("[data-node]");
     if (nodeItem) {
       focusGraphNode(nodeItem.dataset.node);
+      openGraphNodeDetail(nodeItem.dataset.node);
+      return;
+    }
+    const locateNode = event.target.closest("[data-graph-locate]");
+    if (locateNode) {
+      focusGraphNode(locateNode.dataset.graphLocate);
+      closePeekPanel();
       return;
     }
     const reviewNode = event.target.closest("[data-review]");
@@ -4463,7 +5766,9 @@ function bindEvents() {
     const file = event.target.files && event.target.files[0];
     if (!file) return;
     try {
-      const result = await uploadFile("config/import", file);
+      // Send parsed JSON directly so older host bridges need not forward multipart uploads.
+      const payload = JSON.parse(await file.text());
+      const result = await apiPost("config/import", payload);
       toast(result.message || t("system.configImported"), "ok");
       // 配置可能影响能力开关与总览统计：清缓存刷新
       state.overview = null;
@@ -4608,6 +5913,7 @@ async function init() {
           if (next && next.locale && next.locale !== state.locale) {
             state.locale = next.locale;
             applyStaticI18n();
+            refreshNavTitles();
             renderPageHeader(state.page);
             runLoader(state.page);
           }
@@ -4625,6 +5931,7 @@ async function init() {
 
   applyTheme(theme || "light");
   applyStaticI18n();
+  refreshNavTitles();
   navigate(currentPageFromHash(), { skipLoad: true, skipHash: true });
   await loadOverview(true);
   if (state.page !== "overview") {
@@ -4716,6 +6023,412 @@ function renderSoftEmpty(target, text) {
 }
 
 /* ---------------------------------------------------------------------- */
+/* 通用 SVG 折线 / 面积图（参考 cost_control 的图表观感）                     */
+/* ---------------------------------------------------------------------- */
+
+const CHART_STATE = new WeakMap();
+let chartGradientSeq = 0;
+
+function fmtCompact(value) {
+  const number = Number(value);
+  if (!Number.isFinite(number)) return "—";
+  const abs = Math.abs(number);
+  if (abs >= 1e9) return `${(number / 1e9).toFixed(abs >= 1e10 ? 0 : 1)}B`;
+  if (abs >= 1e6) return `${(number / 1e6).toFixed(abs >= 1e7 ? 0 : 1)}M`;
+  if (abs >= 1e4) return `${(number / 1e3).toFixed(0)}k`;
+  if (abs >= 1000) return `${(number / 1e3).toFixed(1)}k`;
+  if (abs >= 10) return number.toFixed(0);
+  if (abs >= 1) return number.toFixed(2).replace(/\.?0+$/, "");
+  if (abs === 0) return "0";
+  return number.toFixed(3).replace(/0+$/, "").replace(/\.$/, "");
+}
+
+function fmtShortDate(ts, withTime = false) {
+  const value = Number(ts || 0);
+  if (!value) return "—";
+  const date = new Date(value * 1000);
+  const pad = (n) => String(n).padStart(2, "0");
+  const md = `${pad(date.getMonth() + 1)}-${pad(date.getDate())}`;
+  return withTime ? `${md} ${pad(date.getHours())}:00` : md;
+}
+
+/** 「好看」的刻度步长：1 / 2 / 5 × 10^n。 */
+function niceStep(raw) {
+  if (!Number.isFinite(raw) || raw <= 0) return 1;
+  const exponent = Math.floor(Math.log10(raw));
+  const fraction = raw / 10 ** exponent;
+  const nice =
+    fraction <= 1 ? 1 : fraction <= 2 ? 2 : fraction <= 2.5 ? 2.5 : fraction <= 5 ? 5 : 10;
+  return nice * 10 ** exponent;
+}
+
+/** 生成刻度值（含首尾）；全 0 数据也能给出 0 / 1 两条基线。 */
+function niceTicks(min, max, count = 4) {
+  if (!Number.isFinite(min) || !Number.isFinite(max)) return [0, 1];
+  if (min === max) {
+    const pad = Math.abs(min) > 1 ? Math.abs(min) * 0.2 : 1;
+    min -= pad;
+    max += pad;
+  }
+  const step = niceStep((max - min) / Math.max(1, count));
+  const start = Math.floor(min / step) * step;
+  const end = Math.ceil(max / step) * step;
+  const ticks = [];
+  for (let value = start; value <= end + step * 0.5; value += step) {
+    ticks.push(Math.abs(value) < step * 1e-6 ? 0 : Number(value.toFixed(10)));
+  }
+  return ticks.length > 1 ? ticks : [start, end];
+}
+
+/** Fritsch-Carlson 单调三次插值：曲线平滑又不会冲出数据点（避免假峰值）。 */
+function smoothLinePath(points) {
+  const list = points.filter((point) => Number.isFinite(point.x) && Number.isFinite(point.y));
+  if (list.length === 0) return "";
+  if (list.length === 1) return `M${list[0].x.toFixed(2)},${list[0].y.toFixed(2)}`;
+  if (list.length === 2) {
+    return `M${list[0].x.toFixed(2)},${list[0].y.toFixed(2)}L${list[1].x.toFixed(2)},${list[1].y.toFixed(2)}`;
+  }
+  const deltas = [];
+  for (let i = 0; i < list.length - 1; i += 1) {
+    const dx = list[i + 1].x - list[i].x;
+    deltas.push(dx === 0 ? 0 : (list[i + 1].y - list[i].y) / dx);
+  }
+  const slopes = [deltas[0]];
+  for (let i = 1; i < list.length - 1; i += 1) {
+    const prev = deltas[i - 1];
+    const next = deltas[i];
+    if (prev * next <= 0) slopes.push(0);
+    else slopes.push((prev + next) / 2);
+  }
+  slopes.push(deltas[deltas.length - 1]);
+  let path = `M${list[0].x.toFixed(2)},${list[0].y.toFixed(2)}`;
+  for (let i = 0; i < list.length - 1; i += 1) {
+    const dx = list[i + 1].x - list[i].x;
+    const c1x = list[i].x + dx / 3;
+    const c1y = list[i].y + (slopes[i] * dx) / 3;
+    const c2x = list[i + 1].x - dx / 3;
+    const c2y = list[i + 1].y - (slopes[i + 1] * dx) / 3;
+    path +=
+      `C${c1x.toFixed(2)},${c1y.toFixed(2)} ` +
+      `${c2x.toFixed(2)},${c2y.toFixed(2)} ` +
+      `${list[i + 1].x.toFixed(2)},${list[i + 1].y.toFixed(2)}`;
+  }
+  return path;
+}
+
+function chartTooltip(parent) {
+  let tip = Array.from(parent.children).find((node) => node.classList.contains("chart-tip"));
+  if (!tip) {
+    tip = document.createElement("div");
+    tip.className = "chart-tip";
+    parent.appendChild(tip);
+  }
+  return tip;
+}
+
+function chartEmpty(svg, width, height, text) {
+  svg.innerHTML =
+    `<text class="chart-empty" x="${width / 2}" y="${height / 2}" ` +
+    `text-anchor="middle">${esc(text || t("empty.none"))}</text>`;
+}
+
+/**
+ * 把一组序列画成折线 / 面积图。
+ *
+ * config 字段：
+ * - series: [{ name, color, values, dashed?, area?, width? }]
+ * - labels: 每个数据点的 x 轴标签
+ * - height / xLabel / yFormat / tipTitle / tipFormat
+ * - zeroLine: 是否强制包含 0（漂移量有正有负）
+ * - guides: [{ value, color?, label? }] 额外横线（如遗忘阈值）
+ */
+function drawLineChart(svg, config) {
+  if (!svg) return;
+  const state = CHART_STATE.get(svg) || {};
+  state.config = config;
+  state.currentConfig = null;
+  CHART_STATE.set(svg, state);
+  state.render = () => {
+    const box = svg.parentElement;
+    const width = Math.max(320, Math.round((box ? box.clientWidth : 800) - 18));
+    // 尺寸没变且配置没换 → 跳过（避免 ResizeObserver 自己触发自己）
+    if (state.lastWidth === width && state.currentConfig === state.config && svg.innerHTML) {
+      return;
+    }
+    state.lastWidth = width;
+    state.currentConfig = state.config;
+    renderLineChart(svg, state.config, width);
+  };
+  state.render();
+  if (!state.observer && typeof ResizeObserver === "function" && svg.parentElement) {
+    state.observer = new ResizeObserver(() => state.render());
+    state.observer.observe(svg.parentElement);
+  }
+}
+
+function renderLineChart(svg, config, width) {
+  const height = Math.max(180, Number(config.height || 240));
+  svg.setAttribute("viewBox", `0 0 ${width} ${height}`);
+  svg.setAttribute("preserveAspectRatio", "xMidYMid meet");
+  const series = (config.series || []).filter((item) => item && item.values && item.values.length);
+  if (!series.length) {
+    chartEmpty(svg, width, height, config.emptyText);
+    return;
+  }
+  const labels = config.labels || [];
+  const count = Math.max(...series.map((item) => item.values.length));
+  const padLeft = Number(config.padLeft || 54);
+  const padRight = 20;
+  const padTop = 18;
+  const padBottom = 32;
+  const plotW = width - padLeft - padRight;
+  const plotH = height - padTop - padBottom;
+  const xFor = (index) => (count <= 1 ? padLeft + plotW / 2 : padLeft + (index / (count - 1)) * plotW);
+
+  let min = Infinity;
+  let max = -Infinity;
+  series.forEach((item) =>
+    item.values.forEach((value) => {
+      const number = Number(value);
+      if (!Number.isFinite(number)) return;
+      min = Math.min(min, number);
+      max = Math.max(max, number);
+    })
+  );
+  (config.guides || []).forEach((guide) => {
+    const number = Number(guide.value);
+    if (Number.isFinite(number)) {
+      min = Math.min(min, number);
+      max = Math.max(max, number);
+    }
+  });
+  if (!Number.isFinite(min) || !Number.isFinite(max)) {
+    min = 0;
+    max = 1;
+  }
+  if (config.zeroLine) {
+    min = Math.min(0, min);
+    max = Math.max(0, max);
+  }
+  const explicitDomain = Number.isFinite(config.yMin) || Number.isFinite(config.yMax);
+  if (Number.isFinite(config.yMin)) min = Number(config.yMin);
+  if (Number.isFinite(config.yMax)) max = Number(config.yMax);
+  if (explicitDomain) {
+    // 百分比曲线（如遗忘率）显式给 0~105，避免自动留白画出负百分比
+    if (max <= min) max = min + 1;
+  } else {
+    const span = max - min;
+    if (span === 0) {
+      min -= 1;
+      max += 1;
+    } else {
+      min -= span * 0.08;
+      max += span * 0.08;
+    }
+  }
+  const ticks = niceTicks(min, max, Number(config.yTicks || 4));
+  const domainMin = ticks[0];
+  const domainMax = ticks[ticks.length - 1];
+  const yFor = (value) =>
+    padTop + (1 - (Number(value) - domainMin) / (domainMax - domainMin || 1)) * plotH;
+  const yFormat = config.yFormat || fmtCompact;
+
+  const parts = [];
+  // 横向网格 + y 轴刻度（虚线网格沿用 cost_control 的读图节奏）
+  ticks.forEach((tick) => {
+    const y = yFor(tick);
+    parts.push(
+      `<line class="grid" x1="${padLeft}" y1="${y.toFixed(1)}" x2="${width - padRight}" y2="${y.toFixed(1)}" />`
+    );
+    parts.push(
+      `<text class="axis-label" x="${padLeft - 8}" y="${(y + 3).toFixed(1)}" text-anchor="end">${esc(
+        yFormat(tick)
+      )}</text>`
+    );
+  });
+
+  // x 轴标签：首尾 + 均匀取 4-6 个，日期太长时交给 xLabel 截断
+  const maxLabels = Math.max(2, Math.min(7, Math.floor(plotW / 96)));
+  const indexes = new Set();
+  if (count === 1) indexes.add(0);
+  else {
+    for (let i = 0; i < maxLabels; i += 1) {
+      indexes.add(Math.round((i / (maxLabels - 1)) * (count - 1)));
+    }
+  }
+  [...indexes]
+    .sort((a, b) => a - b)
+    .forEach((index) => {
+      const x = xFor(index);
+      const anchor = index === 0 && count > 1 ? "start" : index === count - 1 && count > 1 ? "end" : "middle";
+      const raw = labels[index] === undefined ? String(index) : labels[index];
+      const text = config.xLabel ? config.xLabel(raw, index) : String(raw);
+      parts.push(
+        `<text class="axis-label" x="${x.toFixed(1)}" y="${height - 10}" text-anchor="${anchor}">${esc(
+          text
+        )}</text>`
+      );
+    });
+
+  // 额外横线（阈值 / 零线）
+  (config.guides || []).forEach((guide) => {
+    const value = Number(guide.value);
+    if (!Number.isFinite(value)) return;
+    const y = yFor(value);
+    parts.push(
+      `<line x1="${padLeft}" y1="${y.toFixed(1)}" x2="${width - padRight}" y2="${y.toFixed(1)}" ` +
+        `stroke="${esc(guide.color || themeColor("--text-faint", "#9b9a97"))}" stroke-width="1" ` +
+        `stroke-dasharray="${guide.dashed === false ? "0" : "4 4"}" opacity="0.8" />`
+    );
+    if (guide.label) {
+      parts.push(
+        `<text class="axis-label" x="${width - padRight}" y="${(y - 5).toFixed(1)}" ` +
+          `text-anchor="end">${esc(guide.label)}</text>`
+      );
+    }
+  });
+
+  // 面积 + 折线
+  const defs = [];
+  series.forEach((item, index) => {
+    const values = item.values.map((value) => Number(value));
+    const points = values.map((value, i) => ({ x: xFor(i), y: yFor(value) }));
+    const path = smoothLinePath(points);
+    if (!path) return;
+    if (item.area) {
+      const gradientId = `chart-grad-${(chartGradientSeq += 1)}`;
+      const baseY = yFor(domainMin);
+      defs.push(
+        `<linearGradient id="${gradientId}" x1="0" y1="0" x2="0" y2="1">` +
+          `<stop offset="0%" stop-color="${esc(item.color)}" stop-opacity="0.28" />` +
+          `<stop offset="100%" stop-color="${esc(item.color)}" stop-opacity="0.01" />` +
+          `</linearGradient>`
+      );
+      parts.push(
+        `<path d="${path}L${points[points.length - 1].x.toFixed(2)},${baseY.toFixed(2)}` +
+          `L${points[0].x.toFixed(2)},${baseY.toFixed(2)}Z" fill="url(#${gradientId})" />`
+      );
+    }
+    parts.push(
+      `<path d="${path}" fill="none" stroke="${esc(item.color)}" ` +
+        `stroke-width="${Number(item.width || 2)}" stroke-linecap="round" stroke-linejoin="round" ` +
+        `${item.dashed ? 'stroke-dasharray="5 4" ' : ""}${item.opacity ? `opacity="${item.opacity}"` : ""}/>`
+    );
+    // 终点小圆点：让「当前值」有落点
+    const last = points[points.length - 1];
+    if (last && index < 3) {
+      parts.push(
+        `<circle class="series-dot" cx="${last.x.toFixed(1)}" cy="${last.y.toFixed(1)}" r="3" fill="${esc(
+          item.color
+        )}" />`
+      );
+    }
+  });
+
+  // 单点数据：曲线不可见，补一个点让数值有落点
+  if (count === 1) {
+    series.forEach((item) => {
+      parts.push(
+        `<circle class="series-dot" cx="${xFor(0).toFixed(1)}" cy="${yFor(
+          Number(item.values[0])
+        ).toFixed(1)}" r="3.5" fill="${esc(item.color)}" />`
+      );
+    });
+  }
+
+  parts.push(
+    `<line class="crosshair" id="chart-crosshair" x1="0" y1="${padTop}" x2="0" y2="${
+      padTop + plotH
+    }" visibility="hidden" />`
+  );
+  const focusDots = series
+    .map(
+      (item, index) =>
+        `<circle class="series-dot" data-chart-focus="${index}" r="4" fill="${esc(
+          item.color
+        )}" visibility="hidden" />`
+    )
+    .join("");
+  parts.push(focusDots);
+  parts.push(
+    `<rect id="chart-hit" x="${padLeft}" y="${padTop}" width="${plotW}" height="${plotH}" ` +
+      `fill="transparent" style="cursor:crosshair" />`
+  );
+
+  svg.innerHTML = defs.length ? `<defs>${defs.join("")}</defs>${parts.join("")}` : parts.join("");
+
+  // 交互：十字线 + tooltip（与 cost_control 的 hover 读数一致）
+  const tip = chartTooltip(svg.parentElement);
+  const hit = svg.querySelector("#chart-hit");
+  const crosshair = svg.querySelector("#chart-crosshair");
+  const dots = Array.from(svg.querySelectorAll("[data-chart-focus]"));
+  const hide = () => {
+    tip.classList.remove("show");
+    if (crosshair) crosshair.setAttribute("visibility", "hidden");
+    dots.forEach((dot) => dot.setAttribute("visibility", "hidden"));
+  };
+  svg.onmouseleave = hide;
+  if (!hit) return;
+  svg.onmousemove = (event) => {
+    const rect = svg.getBoundingClientRect();
+    if (!rect.width) return;
+    const scale = width / rect.width;
+    const localX = (event.clientX - rect.left) * scale;
+    const ratio = plotW <= 0 ? 0 : (localX - padLeft) / plotW;
+    const index = Math.max(0, Math.min(count - 1, Math.round(ratio * (count - 1))));
+    if (ratio < -0.08 || ratio > 1.08) {
+      hide();
+      return;
+    }
+    const x = xFor(index);
+    if (crosshair) {
+      crosshair.setAttribute("x1", x.toFixed(1));
+      crosshair.setAttribute("x2", x.toFixed(1));
+      crosshair.setAttribute("visibility", "visible");
+    }
+    dots.forEach((dot, seriesIndex) => {
+      const item = series[seriesIndex];
+      const value = item && Number(item.values[index]);
+      if (!item || !Number.isFinite(value)) {
+        dot.setAttribute("visibility", "hidden");
+        return;
+      }
+      dot.setAttribute("cx", x.toFixed(1));
+      dot.setAttribute("cy", yFor(value).toFixed(1));
+      dot.setAttribute("visibility", "visible");
+    });
+    const rawLabel = labels[index] === undefined ? "" : labels[index];
+    const title = config.tipTitle ? config.tipTitle(rawLabel, index) : String(rawLabel);
+    const rows = series
+      .map((item) => {
+        const value = Number(item.values[index]);
+        if (!Number.isFinite(value)) return "";
+        const formatted = config.tipFormat
+          ? config.tipFormat(value, item, index)
+          : yFormat(value);
+        return (
+          `<div class="tip-row"><span><i class="tip-swatch" style="background:${esc(
+            item.color
+          )}"></i>${esc(item.name || "")}</span>` +
+          `<span class="tip-val">${esc(formatted)}</span></div>`
+        );
+      })
+      .join("");
+    tip.innerHTML = `<div class="tip-head">${esc(title)}</div>${rows}`;
+    tip.classList.add("show");
+    const boxRect = svg.parentElement.getBoundingClientRect();
+    const svgRect = svg.getBoundingClientRect();
+    const screenX = svgRect.left - boxRect.left + (x / width) * svgRect.width;
+    const screenY = event.clientY - boxRect.top;
+    const tipWidth = tip.offsetWidth || 160;
+    let left = screenX + 14;
+    if (left + tipWidth > boxRect.width - 8) left = screenX - tipWidth - 14;
+    tip.style.left = `${Math.max(8, left)}px`;
+    tip.style.top = `${Math.max(8, Math.min(screenY + 12, boxRect.height - 60))}px`;
+  };
+}
+
+/* ---------------------------------------------------------------------- */
 /* 导航分组折叠 + 标签页                                                   */
 /* ---------------------------------------------------------------------- */
 
@@ -4769,6 +6482,18 @@ function revealNavGroup(page) {
   } catch (error) {
     /* 忽略 */
   }
+}
+
+/** 图标栏模式下导航文字全部隐藏：给分组头与导航项补 title 悬停提示。
+ *  必须在 applyStaticI18n 之后调用（读的是当前语言的标签文本），
+ *  语言切换时同样要重新执行，否则 title 会停留在旧语言。 */
+function refreshNavTitles() {
+  document.querySelectorAll(".nav-group-head, .nav-item").forEach((node) => {
+    const label = node.querySelector(".nav-label");
+    const text = (label && label.textContent ? label.textContent : "").trim();
+    if (text) node.title = text;
+    else node.removeAttribute("title");
+  });
 }
 
 /* ---------------------------------------------------------------------- */
@@ -4955,7 +6680,108 @@ async function loadFusionHealth(targetId) {
 /* 人格内核（PersonaForge 三层）                                           */
 /* ---------------------------------------------------------------------- */
 
-const forgeState = { snapshot: null };
+const forgeState = { snapshot: null, lastCustomMbti: "INFJ-T" };
+
+/** 16 型 MBTI（四组二分维度，附中文惯用译名）。 */
+const MBTI_TYPES = [
+  ["INTJ", "建筑师"],
+  ["INTP", "逻辑学家"],
+  ["ENTJ", "指挥官"],
+  ["ENTP", "辩论家"],
+  ["INFJ", "提倡者"],
+  ["INFP", "调停者"],
+  ["ENFJ", "主人公"],
+  ["ENFP", "竞选者"],
+  ["ISTJ", "物流师"],
+  ["ISFJ", "守卫者"],
+  ["ESTJ", "总经理"],
+  ["ESFJ", "执政官"],
+  ["ISTP", "鉴赏家"],
+  ["ISFP", "探险家"],
+  ["ESTP", "企业家"],
+  ["ESFP", "表演者"],
+];
+const MBTI_CUSTOM = "__custom__";
+
+/**
+ * 类型 → 大五基准值：只映射四个二分维度（E/I、S/N、T/F、J/P），
+ * 神经质不赋值（MBTI 没有对应维度，留给用户自己调）。
+ * 选择类型只是「填好起点」，之后任何滑块改动都会归位自定义。
+ */
+function mbtiPreset(code) {
+  const text = String(code || "").toUpperCase();
+  if (!/^[EI][SN][TF][JP]/.test(text)) return null;
+  return {
+    extraversion: text[0] === "E" ? 0.72 : 0.3,
+    openness: text[1] === "N" ? 0.72 : 0.34,
+    agreeableness: text[2] === "F" ? 0.72 : 0.34,
+    conscientiousness: text[3] === "J" ? 0.72 : 0.34,
+  };
+}
+
+function baseMbtiOf(value) {
+  const text = String(value || "").trim().toUpperCase();
+  const match = text.match(/^[EI][SN][TF][JP]/);
+  return match ? match[0] : "";
+}
+
+function fillMbtiSelect(current) {
+  const select = $("pf-mbti");
+  if (!select) return "";
+  const base = baseMbtiOf(current);
+  const normalized = String(current || "").trim().toUpperCase();
+  // 只把「恰好四字母」的取值视为内置 16 型；INFJ-T / 手写标签归入自定义，
+  // 避免保存时把用户的后缀或备注悄悄改掉。
+  const known = MBTI_TYPES.some(([code]) => code === normalized);
+  select.innerHTML =
+    MBTI_TYPES.map(
+      ([code, name]) =>
+        `<option value="${code}"${code === base ? " selected" : ""}>${code} · ${esc(name)}</option>`
+    ).join("") +
+    `<option value="${MBTI_CUSTOM}"${known ? "" : " selected"}>${esc(
+      t("forge.mbtiCustom")
+    )}…</option>`;
+  const customWrap = $("pf-mbti-custom-field");
+  const customInput = $("pf-mbti-custom");
+  if (customWrap && customInput) {
+    customWrap.hidden = known;
+    customInput.value = known ? (current || base) : String(current || "");
+    if (!known && !String(current || "").trim()) {
+      select.value = MBTI_CUSTOM;
+      customWrap.hidden = false;
+    }
+  }
+  return known ? base : MBTI_CUSTOM;
+}
+
+/** 滑块一改就把 MBTI 选择器归位「自定义」，并把原类型文本留给自定义输入框。 */
+function switchMbtiToCustom() {
+  const select = $("pf-mbti");
+  const wrap = $("pf-mbti-custom-field");
+  const input = $("pf-mbti-custom");
+  if (!select || !wrap || !input) return;
+  if (select.value === MBTI_CUSTOM) return;
+  forgeState.lastCustomMbti = select.value;
+  input.value = select.value;
+  select.value = MBTI_CUSTOM;
+  wrap.hidden = false;
+}
+
+/** 选中预设类型时把四个维度的基准值写进滑块。 */
+function applyMbtiPreset(code) {
+  const preset = mbtiPreset(code);
+  if (!preset) return;
+  document.querySelectorAll("[data-forge-axis]").forEach((input) => {
+    const axis = input.dataset.forgeAxis;
+    if (!(axis in preset)) return;
+    const percent = Math.round(preset[axis] * 100);
+    input.value = String(percent);
+    const chip = document.querySelector(
+      `[data-forge-axis-value="${CSS.escape(axis)}"]`
+    );
+    if (chip) chip.textContent = (percent / 100).toFixed(2);
+  });
+}
 
 async function loadForge() {
   try {
@@ -5008,7 +6834,7 @@ function renderForge(snapshot) {
 
   // ① 核心特质
   const bigFive = profile.core_traits.big_five || {};
-  $("pf-mbti").value = profile.core_traits.mbti || "";
+  fillMbtiSelect(profile.core_traits.mbti || "");
   fillSelect("pf-defense", Object.keys(labels.defense || {}), labels.defense || {}, profile.core_traits.defense_mechanism);
   $("pf-core").innerHTML = (snapshot.axes || [])
     .map((axis) => forgeDial(axis, (labels.big_five || {})[axis] || axis, bigFive[axis]))
@@ -5055,9 +6881,14 @@ function forgePatchFromForm() {
   document.querySelectorAll("[data-forge-axis]").forEach((input) => {
     bigFive[input.dataset.forgeAxis] = Number(input.value) / 100;
   });
+  const mbtiSelect = $("pf-mbti");
+  const mbtiValue =
+    mbtiSelect && mbtiSelect.value !== MBTI_CUSTOM
+      ? mbtiSelect.value
+      : ($("pf-mbti-custom") && $("pf-mbti-custom").value.trim()) || "INFJ-T";
   return {
     core_traits: {
-      mbti: $("pf-mbti").value.trim(),
+      mbti: mbtiValue,
       big_five: bigFive,
       values: splitList($("pf-values").value),
       defense_mechanism: $("pf-defense").value,
@@ -5129,7 +6960,17 @@ const RADAR_AXES = [
   "interest_breadth",
 ];
 
-const DRIFT_COLORS = ["#2383e2", "#d44c47", "#0f7b6c", "#a67c00", "#8250df", "#337ea9", "#eb5757", "#4dab9a"];
+const DRIFT_COLORS = [
+  "#2383e2",
+  "#d44c47",
+  "#0f7b6c",
+  "#a67c00",
+  "#8250df",
+  "#337ea9",
+  "#eb5757",
+  "#4dab9a",
+  "#bf6b3f",
+];
 
 async function loadEvolution() {
   try {
@@ -5151,28 +6992,56 @@ async function loadEvolution() {
     drawDrift($("pe-drift"), data.drift || {}, $("pe-drift-legend"));
     const timeline = data.timeline || [];
     const target = $("pe-timeline");
+    const timelineMeta = $("pe-timeline-meta");
+    if (timelineMeta) {
+      timelineMeta.textContent = `${timeline.length} 条事件 · 里程碑 ${stats.milestones ?? 0}`;
+    }
     if (!timeline.length) {
       renderSoftEmpty(target, "还没有演化事件（聊天里出现情绪 / 冲突 / 高光等信号后会自动记录）。");
       return;
     }
     target.innerHTML = timeline
-      .map((item) => {
+      .map((item, index) => {
         const deltas = Object.entries(item.delta_labels || {})
-          .map(([axis, value]) => `${esc(axis)} ${esc(signed(value))}`)
-          .join("、");
-        return `<div class="ev ${esc(item.kind)}">
+          .map(
+            ([axis, value]) =>
+              `<span class="tag">${esc(axis)} ${esc(signed(value))}</span>`
+          )
+          .join("");
+        return `<div class="ev ${esc(item.kind)}" data-pe-idx="${index}" role="button" tabindex="0">
           <div class="when">${esc(fmtTime(item.created_at))}</div>
           <div class="dot-mark"></div>
           <div class="what">
-            <span class="pill ${item.kind === "milestone" ? "warn" : "info"}">${esc(
-              item.kind === "milestone" ? "里程碑" : item.label || item.kind
-            )}</span>
-            ${esc(item.summary || "")}
-            ${deltas ? `<div class="muted">特质漂移：${deltas}</div>` : ""}
+            <div class="ev-head">
+              <span class="pill ${item.kind === "milestone" ? "warn" : "info"}">${esc(
+                item.kind === "milestone" ? "里程碑" : item.label || item.kind
+              )}</span>
+              <span class="ev-summary">${esc(truncate(item.summary || "", 80))}</span>
+            </div>
+            ${deltas ? `<div class="ev-deltas muted">特质漂移：${deltas}</div>` : ""}
           </div>
         </div>`;
       })
       .join("");
+    // 点击任意演化事件 → 记忆页同款侧边弹窗（peek-panel）
+    target.querySelectorAll(".ev").forEach((row) => {
+      const item = timeline[Number(row.dataset.peIdx || 0)];
+      if (!item) return;
+      const open = () => {
+        peekState.type = "evolution";
+        peekState.item = item;
+        peekState.isEditing = false;
+        renderEvolutionPeek(item);
+        openPeekPanel(false);
+      };
+      row.addEventListener("click", open);
+      row.addEventListener("keydown", (event) => {
+        if (event.key === "Enter" || event.key === " ") {
+          event.preventDefault();
+          open();
+        }
+      });
+    });
   } catch (error) {
     renderError($("pe-meta"), error);
   }
@@ -5181,20 +7050,45 @@ async function loadEvolution() {
 function drawRadar(svg, radar) {
   if (!svg) return;
   svg.innerHTML = "";
+  svg.setAttribute("viewBox", "0 0 560 560");
   const values = radar.values || {};
   const labels = radar.labels || {};
-  const centerX = 180;
-  const centerY = 150;
-  const radius = 100;
+  const centerX = 280;
+  const centerY = 274;
+  const radius = 178;
   const axes = RADAR_AXES.filter((axis) => axis in labels || axis in values);
+  const meta = $("pe-radar-meta");
   if (!axes.length) {
-    svg.appendChild(svgEl("text", { x: centerX, y: centerY, class: "axis-label", "text-anchor": "middle" }))
-      .textContent = "无数据";
+    const empty = svgEl("text", {
+      x: centerX,
+      y: centerY,
+      class: "axis-label",
+      "text-anchor": "middle",
+    });
+    empty.textContent = "暂无画像数据";
+    svg.appendChild(empty);
+    if (meta) meta.textContent = "—";
     return;
   }
+  if (meta) {
+    const numbers = axes.map((axis) => Math.max(0, Math.min(1, Number(values[axis] || 0))));
+    const average = numbers.reduce((sum, value) => sum + value, 0) / Math.max(1, numbers.length);
+    const peakIndex = numbers.indexOf(Math.max(...numbers));
+    meta.textContent = `均值 ${average.toFixed(2)} · 最高：${labels[axes[peakIndex]] || axes[peakIndex]}`;
+  }
+
   const gridColor = themeColor("--chart-grid", "rgba(55,53,47,0.12)");
   const textColor = themeColor("--text-dim", "#787774");
+  const faint = themeColor("--text-faint", "#9b9a97");
   const accent = themeColor("--accent", "#2383e2");
+  const panel = themeColor("--panel", "#ffffff");
+  const gradientId = `radar-fill-${(chartGradientSeq += 1)}`;
+  const defs = svgEl("defs");
+  const gradient = svgEl("radialGradient", { id: gradientId, cx: "50%", cy: "50%", r: "65%" });
+  gradient.appendChild(svgEl("stop", { offset: "0%", "stop-color": accent, "stop-opacity": "0.34" }));
+  gradient.appendChild(svgEl("stop", { offset: "100%", "stop-color": accent, "stop-opacity": "0.10" }));
+  defs.appendChild(gradient);
+  svg.appendChild(defs);
 
   // 4 圈网格 + 轴线
   [0.25, 0.5, 0.75, 1].forEach((ratio) => {
@@ -5202,31 +7096,63 @@ function drawRadar(svg, radar) {
       .map((axis, index) => {
         const angle = (Math.PI * 2 * index) / axes.length - Math.PI / 2;
         const r = radius * ratio;
-        return `${centerX + r * Math.cos(angle)},${centerY + r * Math.sin(angle)}`;
+        return `${(centerX + r * Math.cos(angle)).toFixed(1)},${(centerY + r * Math.sin(angle)).toFixed(1)}`;
       })
       .join(" ");
-    svg.appendChild(svgEl("polygon", { points, fill: "none", stroke: gridColor, "stroke-width": 1 }));
+    svg.appendChild(
+      svgEl("polygon", {
+        points,
+        fill: ratio === 1 ? themeColor("--bg-soft", "#f7f6f3") : "none",
+        "fill-opacity": ratio === 1 ? 0.35 : 0,
+        stroke: gridColor,
+        "stroke-width": ratio === 1 ? 1.2 : 1,
+      })
+    );
+    if (ratio === 1) {
+      // 最外圈刻度值（沿 -90° 轴上方标注 25/50/75/100）
+      [0.25, 0.5, 0.75, 1].forEach((tick) => {
+        const tickY = centerY - radius * tick;
+        const tickText = svgEl("text", {
+          x: centerX + 6,
+          y: (tickY + 3).toFixed(1),
+          class: "axis-label",
+          fill: faint,
+          "font-size": "9",
+        });
+        tickText.textContent = String(Math.round(tick * 100));
+        svg.appendChild(tickText);
+      });
+    }
   });
   axes.forEach((axis, index) => {
     const angle = (Math.PI * 2 * index) / axes.length - Math.PI / 2;
+    const x2 = centerX + radius * Math.cos(angle);
+    const y2 = centerY + radius * Math.sin(angle);
     svg.appendChild(
       svgEl("line", {
         x1: centerX,
         y1: centerY,
-        x2: centerX + radius * Math.cos(angle),
-        y2: centerY + radius * Math.sin(angle),
+        x2: x2.toFixed(1),
+        y2: y2.toFixed(1),
         stroke: gridColor,
         "stroke-width": 1,
       })
     );
+    const labelRadius = radius + 28;
+    const cos = Math.cos(angle);
+    const sin = Math.sin(angle);
+    const anchor = cos > 0.35 ? "start" : cos < -0.35 ? "end" : "middle";
+    const value = Math.max(0, Math.min(1, Number(values[axis] || 0)));
     const label = svgEl("text", {
-      x: centerX + (radius + 18) * Math.cos(angle),
-      y: centerY + (radius + 18) * Math.sin(angle) + 3,
+      x: (centerX + labelRadius * cos).toFixed(1),
+      y: (centerY + labelRadius * sin + (sin > 0.4 ? 8 : sin < -0.4 ? -5 : 4)).toFixed(1),
       class: "axis-label",
       fill: textColor,
-      "text-anchor": "middle",
+      "font-size": "12",
+      "text-anchor": anchor,
     });
-    label.textContent = labels[axis] || axis;
+    // 标签与数值合成一行：9 个轴在窄侧栏里分两行会互相压字
+    label.textContent = `${labels[axis] || axis} ${value.toFixed(2)}`;
     svg.appendChild(label);
   });
 
@@ -5236,94 +7162,144 @@ function drawRadar(svg, radar) {
       const angle = (Math.PI * 2 * index) / axes.length - Math.PI / 2;
       const value = Math.max(0, Math.min(1, Number(values[axis] || 0)));
       const r = radius * value;
-      return `${centerX + r * Math.cos(angle)},${centerY + r * Math.sin(angle)}`;
-    })
-    .join(" ");
+      return {
+        x: centerX + r * Math.cos(angle),
+        y: centerY + r * Math.sin(angle),
+      };
+    });
   svg.appendChild(
-    svgEl("polygon", { points, fill: accent, "fill-opacity": 0.16, stroke: accent, "stroke-width": 2 })
+    svgEl("polygon", {
+      points: points.map((point) => `${point.x.toFixed(1)},${point.y.toFixed(1)}`).join(" "),
+      fill: `url(#${gradientId})`,
+      stroke: accent,
+      "stroke-width": 2.2,
+      "stroke-linejoin": "round",
+    })
   );
+  points.forEach((point, index) => {
+    svg.appendChild(
+      svgEl("circle", {
+        cx: point.x.toFixed(1),
+        cy: point.y.toFixed(1),
+        r: 3.6,
+        fill: accent,
+        stroke: panel,
+        "stroke-width": 1.6,
+      })
+    );
+    const value = Math.max(0, Math.min(1, Number(values[axes[index]] || 0)));
+    const title = svgEl("title");
+    title.textContent = `${labels[axes[index]] || axes[index]}：${value.toFixed(2)}`;
+    svg.lastChild.appendChild(title);
+  });
+  // 中心锚点 + 图名
+  svg.appendChild(svgEl("circle", { cx: centerX, cy: centerY, r: 2, fill: faint, opacity: 0.7 }));
+  const caption = svgEl("text", {
+    x: centerX,
+    y: centerY + radius + 48,
+    class: "axis-label",
+    fill: faint,
+    "text-anchor": "middle",
+  });
+  caption.textContent = "人格画像 · 9 轴";
+  svg.appendChild(caption);
+}
+
+/** 把后端「有事件的日期」补成连续日期序列，曲线才不会在跳日处骗人。 */
+function fillDriftDays(days, axesMap) {
+  if (!days.length) return { days: [], axes: {} };
+  const sorted = [...days].sort();
+  const start = new Date(`${sorted[0]}T00:00:00`);
+  const end = new Date(`${sorted[sorted.length - 1]}T00:00:00`);
+  if (Number.isNaN(start.getTime()) || Number.isNaN(end.getTime())) {
+    return { days: sorted, axes: axesMap };
+  }
+  const filled = [];
+  const cursor = new Date(start);
+  let guard = 0;
+  while (cursor <= end && guard < 370) {
+    const pad = (n) => String(n).padStart(2, "0");
+    filled.push(
+      `${cursor.getFullYear()}-${pad(cursor.getMonth() + 1)}-${pad(cursor.getDate())}`
+    );
+    cursor.setDate(cursor.getDate() + 1);
+    guard += 1;
+  }
+  return { days: filled, axes: axesMap };
 }
 
 function drawDrift(svg, drift, legendEl) {
   if (!svg) return;
-  svg.innerHTML = "";
-  const days = drift.days || [];
+  const meta = $("pe-drift-meta");
+  const rawDays = drift.days || [];
   const axesMap = drift.axes || {};
   const labels = drift.labels || {};
-  if (!days.length) {
-    const note = svgEl("text", { x: 400, y: 120, class: "axis-label", "text-anchor": "middle" });
-    note.textContent = "暂无漂移记录";
-    svg.appendChild(note);
+  if (!rawDays.length) {
+    drawLineChart(svg, {
+      series: [],
+      labels: [],
+      height: 250,
+      emptyText: "暂无漂移记录",
+    });
     if (legendEl) legendEl.innerHTML = "";
+    if (meta) meta.textContent = "—";
     return;
   }
-  const width = 800;
-  const height = 240;
-  const padLeft = 46;
-  const padBottom = 26;
-  const padTop = 22;
-  // 后端返回的形状是 {days: [...], axes: {day: {axis: delta}}}；
-  // 这里按「轴」重组成累计曲线（轴名取各日增量的键并集，缺日按 0 计）。
+  const filled = fillDriftDays(rawDays, axesMap);
+  const days = filled.days;
+  // 按「轴」重组成累计曲线（轴名取各日增量的键并集，缺日按 0 计）。
   const axisNames = [];
-  days.forEach((day) => {
+  rawDays.forEach((day) => {
     Object.keys(axesMap[day] || {}).forEach((axis) => {
       if (!axisNames.includes(axis)) axisNames.push(axis);
     });
   });
-  const series = {};
+  const seriesData = {};
   axisNames.forEach((axis) => {
     let cumulative = 0;
-    series[axis] = days.map((day) => {
+    seriesData[axis] = days.map((day) => {
       cumulative += Number((axesMap[day] || {})[axis] || 0);
       return cumulative;
     });
   });
-  const all = Object.values(series).flat();
-  const maxAbs = Math.max(0.02, ...all.map((value) => Math.abs(value)));
-  const zeroY = padTop + (height - padTop - padBottom) / 2;
-  const scaleY = (value) => zeroY - (value / maxAbs) * ((height - padTop - padBottom) / 2);
-  const scaleX = (index) =>
-    padLeft + (days.length === 1 ? 0 : (index * (width - padLeft - 20)) / (days.length - 1));
-
-  const gridColor = themeColor("--chart-grid", "rgba(55,53,47,0.12)");
-  const textColor = themeColor("--text-dim", "#787774");
-  [0.25, 0.5, 0.75, 1].forEach((ratio) => {
-    [1, -1].forEach((sign) => {
-      const y = zeroY - sign * ratio * ((height - padTop - padBottom) / 2);
-      svg.appendChild(svgEl("line", { x1: padLeft, y1: y, x2: width - 12, y2: y, class: "grid" }));
-    });
+  // 只画真正发生过变化的轴；按末值绝对值排序，颜色分配稳定
+  const activeAxes = axisNames
+    .filter((axis) => seriesData[axis].some((value) => Math.abs(value) > 1e-9))
+    .sort(
+      (a, b) =>
+        Math.abs(seriesData[b][seriesData[b].length - 1]) -
+        Math.abs(seriesData[a][seriesData[a].length - 1])
+    );
+  const series = activeAxes.map((axis, index) => ({
+    name: labels[axis] || axis,
+    color: DRIFT_COLORS[index % DRIFT_COLORS.length],
+    values: seriesData[axis],
+    width: index === 0 ? 2.2 : 1.7,
+    opacity: index < 5 ? 1 : 0.75,
+  }));
+  drawLineChart(svg, {
+    series,
+    labels: days,
+    height: 250,
+    zeroLine: true,
+    yTicks: 4,
+    yFormat: (value) => signed(Number(value)),
+    xLabel: (label) => String(label).slice(5),
+    guides: [{ value: 0, color: themeColor("--text-faint", "#9b9a97"), label: "0", dashed: true }],
+    tipTitle: (label) => String(label),
+    tipFormat: (value) => signed(Number(value)),
+    emptyText: "暂无漂移记录",
   });
-  svg.appendChild(
-    svgEl("line", { x1: padLeft, y1: zeroY, x2: width - 12, y2: zeroY, stroke: gridColor, "stroke-width": 1 })
-  );
-  const zeroLabel = svgEl("text", { x: 8, y: zeroY + 3, class: "axis-label", fill: textColor });
-  zeroLabel.textContent = "0";
-  svg.appendChild(zeroLabel);
-  const maxLabel = svgEl("text", { x: 6, y: scaleY(maxAbs) + 3, class: "axis-label", fill: textColor });
-  maxLabel.textContent = `+${maxAbs.toFixed(2)}`;
-  svg.appendChild(maxLabel);
-
-  Object.entries(series).forEach(([axis, values], index) => {
-    const color = DRIFT_COLORS[index % DRIFT_COLORS.length];
-    const points = values.map((value, i) => `${scaleX(i)},${scaleY(value)}`).join(" ");
-    svg.appendChild(svgEl("polyline", { points, fill: "none", stroke: color, "stroke-width": 2, "stroke-linejoin": "round" }));
-  });
-  // x 轴首尾日期
-  const first = svgEl("text", { x: padLeft, y: height - 8, class: "axis-label", fill: textColor });
-  first.textContent = days[0];
-  svg.appendChild(first);
-  if (days.length > 1) {
-    const last = svgEl("text", { x: width - 12, y: height - 8, class: "axis-label", fill: textColor, "text-anchor": "end" });
-    last.textContent = days[days.length - 1];
-    svg.appendChild(last);
-  }
   if (legendEl) {
-    legendEl.innerHTML = Object.keys(series)
+    legendEl.innerHTML = series
       .map(
-        (axis, index) =>
-          `<span><i style="background:${DRIFT_COLORS[index % DRIFT_COLORS.length]}"></i>${esc(labels[axis] || axis)}</span>`
+        (item) =>
+          `<span><i style="background:${item.color}"></i>${esc(item.name)}</span>`
       )
       .join("");
+  }
+  if (meta) {
+    meta.textContent = `${days.length} 天 · ${series.length} 条轴`;
   }
 }
 
@@ -5510,8 +7486,21 @@ async function loadStylePatterns() {
     renderTable(
       $("ss-pattern-table"),
       [
-        { title: "场景", render: (row) => esc(truncate(row.situation || "", 40)) },
-        { title: "表达", className: "content", render: (row) => esc(truncate(row.expression || "", 60)) },
+        {
+          title: "场景",
+          render: (row) =>
+            `<span title="${esc(row.situation || "")}">${esc(
+              truncate(row.situation || "", 40)
+            )}</span>`,
+        },
+        {
+          title: "表达",
+          className: "content",
+          render: (row) =>
+            `<span title="${esc(row.expression || "")}">${esc(
+              truncate(row.expression || "", 60)
+            )}</span>`,
+        },
         { title: "权重", className: "num", render: (row) => esc(num(row.weight, 2)) },
         { title: "命中", className: "num", key: "hits" },
         { title: "作用域", render: (row) => `<span class="muted mono">${esc(row.scope || "")}</span>` },
@@ -5528,58 +7517,13 @@ async function loadStylePatterns() {
 /* 记忆：发送者 / 层级过滤（作用于本批最多 100 条）                         */
 /* ---------------------------------------------------------------------- */
 
-const memFilterState = { active: false, rows: [], offset: 0, limit: 20 };
-
-async function fetchMemoryBatch(cursor) {
-  // 导航重构版以 memory/list 为规范路由（后端与旧 memories 同源，兼容别名继续可用）
-  return apiGet("memory/list", {
-    offset: 0,
-    limit: 100,
-    status: cursor.status,
-    kind: cursor.kind,
-    keyword: cursor.keyword,
-    sort: cursor.sort,
-  });
-}
-
-function paintMemoryBatch(target) {
-  const rows = memFilterState.rows;
-  const page = rows.slice(memFilterState.offset, memFilterState.offset + memFilterState.limit);
-  renderTable(target, memoryColumns(), page, { emptyText: "该筛选条件下没有记忆。" });
-  const from = rows.length === 0 ? 0 : memFilterState.offset + 1;
-  const to = Math.min(memFilterState.offset + memFilterState.limit, rows.length);
-  $("mem-page-info").textContent = `${from}-${to} / ${rows.length}（本批）`;
-  $("mem-prev").disabled = memFilterState.offset <= 0;
-  $("mem-next").disabled = memFilterState.offset + memFilterState.limit >= rows.length;
-}
-
-async function loadMemoriesFiltered() {
-  const target = $("mem-table");
-  const cursor = state.memories;
-  try {
-    const result = await fetchMemoryBatch(cursor);
-    const sender = $("mem-sender") ? $("mem-sender").value : "";
-    const tier = $("mem-tier") ? $("mem-tier").value : "";
-    let rows = result.items || [];
-    if (sender) rows = rows.filter((row) => String(row.sender_id || "") === sender);
-    if (tier) rows = rows.filter((row) => tierOf(row) === tier);
-    memFilterState.rows = rows;
-    memFilterState.limit = cursor.limit;
-    paintMemoryBatch(target);
-  } catch (error) {
-    renderError(target, error);
-  }
-}
+/* ---------------------------------------------------------------------- */
+/* 记忆：发送者 / 层级过滤（服务端真过滤，翻页不会漏数据）                   */
+/* ---------------------------------------------------------------------- */
 
 async function loadMemories() {
   const sender = $("mem-sender") ? $("mem-sender").value : "";
   const tier = $("mem-tier") ? $("mem-tier").value : "";
-  if (sender || tier) {
-    memFilterState.active = true;
-    memFilterState.offset = 0;
-    return loadMemoriesFiltered();
-  }
-  memFilterState.active = false;
   const target = $("mem-table");
   const cursor = state.memories;
   try {
@@ -5590,10 +7534,16 @@ async function loadMemories() {
       kind: cursor.kind,
       keyword: cursor.keyword,
       sort: cursor.sort,
+      // 后端按同一口径在 SQL 层过滤（与 tiers.classify 一致），
+      // 不再是「本批最多 100 条」的客户端过滤。
+      sender_id: sender,
+      tier,
     });
     cursor.total = Number(result.total || 0);
     renderTable(target, memoryColumns(), result.items || [], {
       emptyText: "该筛选条件下没有记忆。",
+      // 整行可点：长内容换行后点击行内空白也能打开详情
+      rowAttrs: (row) => ` class="clickable" data-memory="${esc(row.id)}"`,
     });
   } catch (error) {
     renderError(target, error);
@@ -5648,7 +7598,9 @@ async function runRecall() {
           title: "内容",
           className: "content",
           render: (row) =>
-            `<span class="clickable" data-memory="${esc(row.id)}">${esc(truncate(row.content, 160))}</span>`,
+            `<span class="clickable" data-memory="${esc(row.id)}" title="${esc(
+              row.content
+            )}">${esc(truncate(row.content, 160))}</span>`,
         },
         { title: "发送者", render: (row) => esc(row.sender_name || row.sender_id || "—") },
         {
@@ -5732,7 +7684,11 @@ async function loadMemoryBackend() {
       { emptyText: "还没有记忆，三级占比为空。" }
     );
     const decoded = await apiGet("memory/decay", { limit: 8 });
-    drawDecayCurve($("mb-decay"), decoded.curves || {});
+    // 曲线内的 threshold_pct 是模块默认值；面板以顶层配置值为准
+    drawDecayCurve($("mb-decay"), {
+      ...(decoded.curves || {}),
+      threshold_pct: decoded.threshold_pct ?? (decoded.curves || {}).threshold_pct,
+    });
     $("mb-decay-meta").textContent = decoded.degraded
       ? decoded.degraded
       : `默认强度 ${decoded.strength_days} 天 · 写回重要度：${decoded.write_back ? "开启" : "关闭"} · 接近遗忘阈值 ${decoded.threshold_pct}%`;
@@ -5741,7 +7697,12 @@ async function loadMemoryBackend() {
       $("mb-decay-table"),
       [
         { title: "#", key: "id", className: "num" },
-        { title: "内容", className: "content", render: (row) => esc(truncate(row.content, 80)) },
+        {
+          title: "内容",
+          className: "content",
+          render: (row) =>
+            `<span title="${esc(row.content)}">${esc(truncate(row.content, 80))}</span>`,
+        },
         { title: "发送者", render: (row) => esc(row.sender_name || row.sender_id || "—") },
         { title: "保留率", className: "num", render: (row) => `<span class="${valClass(Number(row.retention || 0) / 100)}">${esc(num(row.retention, 1))}%</span>` },
         { title: "强度(天)", className: "num", render: (row) => esc(num(row.strength_days, 1)) },
@@ -5757,65 +7718,62 @@ async function loadMemoryBackend() {
 
 function drawDecayCurve(svg, curves) {
   if (!svg) return;
-  svg.innerHTML = "";
   const points = curves.points || [];
   const natural = curves.natural || [];
   const reviewed = curves.reviewed || [];
   if (!points.length) {
-    const note = svgEl("text", { x: 400, y: 130, class: "axis-label", "text-anchor": "middle" });
-    note.textContent = "暂无衰减数据";
-    svg.appendChild(note);
+    drawLineChart(svg, {
+      series: [],
+      labels: [],
+      height: 260,
+      emptyText: "暂无衰减数据",
+      padLeft: 52,
+    });
     return;
   }
-  const width = 800;
-  const height = 260;
-  const padLeft = 44;
-  const padRight = 16;
-  const padTop = 18;
-  const padBottom = 30;
-  const maxPct = Number(curves.max_pct || 120);
-  const maxDay = Math.max(...points);
-  const scaleX = (day) => padLeft + (day / maxDay) * (width - padLeft - padRight);
-  const scaleY = (pct) => padTop + (1 - pct / maxPct) * (height - padTop - padBottom);
-  const gridColor = themeColor("--chart-grid", "rgba(55,53,47,0.12)");
-  const textColor = themeColor("--text-dim", "#787774");
-
-  [0, 0.25, 0.5, 0.75, 1].forEach((ratio) => {
-    const y = padTop + ratio * (height - padTop - padBottom);
-    svg.appendChild(svgEl("line", { x1: padLeft, y1: y, x2: width - padRight, y2: y, class: "grid" }));
-    const label = svgEl("text", { x: 8, y: y + 3, class: "axis-label", fill: textColor });
-    label.textContent = `${Math.round(maxPct * (1 - ratio))}%`;
-    svg.appendChild(label);
-  });
-  const threshold = svgEl("line", {
-    x1: padLeft,
-    y1: scaleY(Number(curves.threshold_pct || 20)),
-    x2: width - padRight,
-    y2: scaleY(Number(curves.threshold_pct || 20)),
-    class: "line threshold",
-  });
-  svg.appendChild(threshold);
-
-  const line = (series, className) => {
-    const polyline = svgEl("polyline", {
-      points: series.map((item) => `${scaleX(item.day)},${scaleY(item.retention)}`).join(" "),
-      class: `line ${className}`,
+  const lookup = (rows) => {
+    const map = new Map();
+    (rows || []).forEach((item) => {
+      const day = Number(item.day);
+      const value = Number(item.retention);
+      if (Number.isFinite(day) && Number.isFinite(value)) map.set(day, value);
     });
-    svg.appendChild(polyline);
+    return points.map((day) => (map.has(Number(day)) ? map.get(Number(day)) : 0));
   };
-  line(natural, "natural");
-  line(reviewed, "reviewed");
-
-  points.forEach((day) => {
-    const label = svgEl("text", {
-      x: scaleX(day),
-      y: height - 8,
-      class: "axis-label",
-      fill: textColor,
-      "text-anchor": "middle",
-    });
-    label.textContent = `${day}d`;
-    svg.appendChild(label);
+  const threshold = Number(curves.threshold_pct || 20);
+  drawLineChart(svg, {
+    series: [
+      {
+        name: t("backend.curveNatural"),
+        color: themeColor("--red", "#d44c47"),
+        values: lookup(natural),
+        width: 2.2,
+      },
+      {
+        name: t("backend.curveReviewed"),
+        color: themeColor("--green", "#0f7b6c"),
+        values: lookup(reviewed),
+        width: 2.2,
+      },
+    ],
+    labels: points.map((day) => `${day}d`),
+    height: 260,
+    yTicks: 4,
+    yMin: 0,
+    yMax: 100,
+    yFormat: (value) => `${Math.round(Number(value))}%`,
+    guides: [
+      {
+        value: threshold,
+        color: themeColor("--text-faint", "#9b9a97"),
+        label: `${threshold}%`,
+        dashed: true,
+      },
+    ],
+    tipTitle: (label) => `第 ${String(label).replace("d", "")} 天`,
+    tipFormat: (value) => `${Number(value).toFixed(1)}%`,
+    padLeft: 52,
+    emptyText: "暂无衰减数据",
   });
 }
 
@@ -5852,7 +7810,12 @@ async function loadWorldbook() {
               ? (row.triggers || []).map((trigger) => `<span class="tag">${esc(trigger)}</span>`).join("")
               : `<span class="muted">手动条目</span>`,
         },
-        { title: "注入内容", className: "content", render: (row) => esc(truncate(row.content, 120)) },
+        {
+          title: "注入内容",
+          className: "content",
+          render: (row) =>
+            `<span title="${esc(row.content)}">${esc(truncate(row.content, 120))}</span>`,
+        },
         { title: "作用域", render: (row) => `<span class="muted mono">${esc(row.scope)}</span>` },
         { title: "优先级", className: "num", key: "priority" },
         {
@@ -5940,6 +7903,7 @@ async function loadEmpathy() {
     const logData = await apiGet("empathy/log", { limit: 50 }).catch(() => ({ items: [] }));
     const config = data.config || {};
     const stats = data.stats || {};
+    empathyState.config = config;
     // 侧栏徽标：共情管线未装配或未开启时标注「未启用」
     const nav = $("nav-empathy");
     if (nav) nav.textContent = data.degraded || !config.enabled ? "未启用" : "就绪";
@@ -5960,10 +7924,16 @@ async function loadEmpathy() {
       $("ep-temperature-value").textContent = (value / 100).toFixed(2);
     }
     const items = (logData.items && logData.items.length ? logData.items : data.items) || [];
+    empathyState.items = items;
     renderTable(
       $("ep-log"),
       [
-        { title: "时间", className: "num", render: (row) => esc(fmtTime(row.created_at)) },
+        {
+          title: "时间",
+          className: "num",
+          render: (row) =>
+            `<span class="clickable" data-empathy="${esc(row.id)}">${esc(fmtTime(row.created_at))}</span>`,
+        },
         { title: "群友", render: (row) => esc(row.sender_name || row.sender_id || "—") },
         {
           title: "情绪",
@@ -5971,10 +7941,20 @@ async function loadEmpathy() {
         },
         { title: "强度", className: "num", render: (row) => esc(num(row.intensity, 2)) },
         { title: "原因线索", render: (row) => esc((row.causes || []).join("、") || "—") },
-        { title: "共情润色", className: "content", render: (row) => esc(truncate(row.guidance || "", 90)) },
+        {
+          title: "共情润色",
+          className: "content",
+          render: (row) =>
+            `<span class="clickable" data-empathy="${esc(row.id)}" title="${esc(
+              row.guidance || ""
+            )}">${esc(truncate(row.guidance || "", 90))}</span>`,
+        },
       ],
       items,
-      { emptyText: data.degraded || "还没有共情事件（识别到情绪后会自动留痕）。" }
+      {
+        emptyText: data.degraded || "还没有共情事件（识别到情绪后会自动留痕）。",
+        rowAttrs: (row) => ` class="clickable" data-empathy="${esc(row.id)}"`,
+      }
     );
   } catch (error) {
     renderError($("ep-meta"), error);
@@ -6020,7 +8000,12 @@ async function loadProactive() {
         { title: "类型", render: (row) => `<span class="pill info">${esc(row.kind_label)}</span>` },
         { title: "对象", render: (row) => esc(row.target || row.umo || "—") },
         { title: "到期时间", className: "num", render: (row) => esc(row.due_at ? fmtTime(row.due_at) : "—") },
-        { title: "内容", className: "content", render: (row) => esc(truncate(row.content, 90)) },
+        {
+          title: "内容",
+          className: "content",
+          render: (row) =>
+            `<span title="${esc(row.content)}">${esc(truncate(row.content, 90))}</span>`,
+        },
         {
           title: "状态",
           render: (row) =>
@@ -6062,7 +8047,12 @@ async function loadProactive() {
           { title: "#", key: "id", className: "num" },
           { title: "类型", render: (row) => esc(row.kind_label) },
           { title: "对象", render: (row) => esc(row.target || row.umo || "—") },
-          { title: "内容", className: "content", render: (row) => esc(truncate(row.content, 80)) },
+          {
+            title: "内容",
+            className: "content",
+            render: (row) =>
+              `<span title="${esc(row.content)}">${esc(truncate(row.content, 80))}</span>`,
+          },
           { title: "状态", render: (row) => esc(row.status_label) },
           { title: "更新时间", className: "num", render: (row) => esc(row.updated_at ? fmtTime(row.updated_at) : "—") },
         ],
@@ -6148,9 +8138,24 @@ async function loadGroupContext() {
       renderSoftEmpty(target, data.degraded);
       return;
     }
+    const engineNames = {
+      legacy: "旧版（问句检测）",
+      light: "轻量（方案 A）",
+      full: "完整（方案 B）",
+    };
+    // 插话阈值随引擎取值：legacy 用 attention_threshold，light/full 用 interject_threshold
+    const threshold =
+      data.engine === "legacy"
+        ? num(data.attention_threshold, 2)
+        : num(data.interject_threshold, 2);
     const pairs = [
       ["群聊语义", data.enabled ? "开启" : "关闭"],
-      ["插话阈值", num(data.attention_threshold, 2)],
+      ["决策引擎", engineNames[data.engine] || data.engine || "—"],
+      ["插话阈值", threshold],
+      ["活跃度", num(data.activity, 2)],
+      ["补一句概率", num(data.followup_rate, 2)],
+      ["短反应", data.backchannel_enabled ? "开" : "关"],
+      ["犹豫", data.hold_enabled ? "开" : "关"],
       ["冷却（秒）", data.cooldown_seconds],
       ["每小时上限", data.max_per_hour],
       ["合并窗口（秒）", num(data.merge_window_seconds, 1)],
@@ -6232,6 +8237,32 @@ function bindFusionControls() {
       if (!input) return;
       const chip = document.querySelector(`[data-forge-axis-value="${CSS.escape(input.dataset.forgeAxis)}"]`);
       if (chip) chip.textContent = (Number(input.value) / 100).toFixed(2);
+      // 手动调过大五滑块 → 类型归位「自定义」，保存时不会被预设覆盖
+      switchMbtiToCustom();
+    });
+  }
+  if ($("pf-mbti")) {
+    $("pf-mbti").addEventListener("change", () => {
+      const select = $("pf-mbti");
+      const wrap = $("pf-mbti-custom-field");
+      const custom = $("pf-mbti-custom");
+      const isCustom = select.value === MBTI_CUSTOM;
+      if (wrap) wrap.hidden = !isCustom;
+      if (isCustom) {
+        if (custom && !custom.value.trim()) custom.value = forgeState.lastCustomMbti || "INFJ-T";
+        if (custom) custom.focus();
+        return;
+      }
+      forgeState.lastCustomMbti = select.value;
+      applyMbtiPreset(select.value);
+    });
+  }
+  if ($("pf-mbti-custom")) {
+    $("pf-mbti-custom").addEventListener("input", () => {
+      if ($("pf-mbti") && $("pf-mbti").value !== MBTI_CUSTOM) {
+        $("pf-mbti").value = MBTI_CUSTOM;
+        if ($("pf-mbti-custom-field")) $("pf-mbti-custom-field").hidden = false;
+      }
     });
   }
   if ($("pf-energy")) {
@@ -6277,8 +8308,8 @@ function bindFusionControls() {
   }
 
   // 记忆页：过滤（分页按钮统一在 bindEvents 绑定，此处不再重复绑定）
-  if ($("mem-sender")) $("mem-sender").addEventListener("change", () => { memFilterState.offset = 0; loadMemories(); });
-  if ($("mem-tier")) $("mem-tier").addEventListener("change", () => { memFilterState.offset = 0; loadMemories(); });
+  if ($("mem-sender")) $("mem-sender").addEventListener("change", () => { state.memories.offset = 0; loadMemories(); });
+  if ($("mem-tier")) $("mem-tier").addEventListener("change", () => { state.memories.offset = 0; loadMemories(); });
 
   // 记忆后端
   if ($("mb-reload")) $("mb-reload").addEventListener("click", loadMemoryBackend);
@@ -6299,6 +8330,7 @@ function bindFusionControls() {
 
   // 共情
   if ($("ep-reload")) $("ep-reload").addEventListener("click", loadEmpathy);
+  if ($("ep-edit")) $("ep-edit").addEventListener("click", openEmpathySettings);
   if ($("ep-save")) $("ep-save").addEventListener("click", saveEmpathy);
   if ($("ep-temperature")) {
     $("ep-temperature").addEventListener("input", () => {
@@ -6329,6 +8361,35 @@ function bindFusionControls() {
   if ($("gp-rebuild")) $("gp-rebuild").addEventListener("click", (event) => rebuildTkg(event.currentTarget));
   if ($("gp-timeline-refresh")) $("gp-timeline-refresh").addEventListener("click", loadGraphTimeline);
   if ($("gp-layer")) $("gp-layer").addEventListener("change", loadGraph);
+  const zoomGraph = (factor) => {
+    if (!graphState.data || !graphState.size.width) return;
+    const view = graphState.view;
+    const next = Math.min(3, Math.max(0.25, view.scale * factor));
+    const ratio = next / view.scale;
+    const mx = graphState.size.width / 2;
+    const my = graphState.size.height / 2;
+    view.offsetX = mx - (mx - view.offsetX) * ratio;
+    view.offsetY = my - (my - view.offsetY) * ratio;
+    view.scale = next;
+    graphState.userAdjusted = true;
+    drawGraph(graphState.data);
+  };
+  if ($("gp-zoom-in")) $("gp-zoom-in").addEventListener("click", () => zoomGraph(1.25));
+  if ($("gp-zoom-out")) $("gp-zoom-out").addEventListener("click", () => zoomGraph(0.8));
+  if ($("gp-fit")) {
+    $("gp-fit").addEventListener("click", () => {
+      fitGraphToStage();
+      graphState.userAdjusted = false;
+      drawGraph(graphState.data);
+    });
+  }
+  if ($("gp-canvas")) {
+    $("gp-canvas").addEventListener("dblclick", () => {
+      fitGraphToStage();
+      graphState.userAdjusted = false;
+      drawGraph(graphState.data);
+    });
+  }
 }
 
 

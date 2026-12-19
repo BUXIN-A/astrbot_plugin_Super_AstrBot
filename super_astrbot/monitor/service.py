@@ -55,7 +55,13 @@ class MonitorService:
         try:
             await self._metrics.bump_many(rows)
         except Exception:
-            self._warn("运行监控：指标落盘失败，丢弃 %s 行", len(rows))
+            # 落盘失败不能丢整批：回填内存桶，下次 flush 重试。
+            requeued = 0
+            try:
+                requeued = self._recorder.requeue(rows)
+            except Exception:  # 回填也失败时只能丢弃，但要如实记录
+                self._warn("运行监控：指标回填内存桶失败，丢弃 %s 行", len(rows))
+            self._warn("运行监控：指标落盘失败，已回填 %s 行待重试", requeued)
             return 0
         return len(rows)
 

@@ -35,6 +35,14 @@ _MAINTENANCE_BATCH = 200
 _ARCHIVE_AFTER_DAYS = 90.0
 """无访问、低重要度的记忆在该天数后被归档（不再参与检索）。"""
 
+_ARCHIVED_CAPTURE_RETENTION_DAYS = 14.0
+"""已消费对话流水的保留期：过期即物理删除。
+
+它们是「反思素材的残渣」，归档后既不参与检索也不建索引，唯一的作用是把
+memories 表撑大（实测 1200 行 / 67% 行数 / 35 字每条）。留 14 天是为了
+出问题时还能回查「某条记忆是从哪段对话提炼的」。
+"""
+
 _DEDUP_SCAN_LIMIT = 500
 """写前查重的作用域扫描上限（最新优先）。超出上限的久远记忆由独立的
 存量清理脚本兜底，避免每次写入都退化成全表扫描。"""
@@ -75,7 +83,16 @@ class MemoryLifecycle:
         self._embedding = embedding
         self._config = config
         self._graph_indexer = graph_indexer
+        self._tkg_cleaner: Any | None = None
         self._logger = logger
+
+    def set_tkg_cleaner(self, cleaner: Any | None) -> None:
+        """注入「按记忆回收时序图谱证据」的回调（TKG 在生命周期之后创建）。
+
+        生命周期是所有归档路径的唯一收口（反思消费、每日衰减、整合、手动），
+        所以死边回收挂在这里，而不是只挂在 MemoryService 的某一个入口上。
+        """
+        self._tkg_cleaner = cleaner
 
     # ------------------------------------------------------------------ #
     # 写入
@@ -131,6 +148,7 @@ class MemoryLifecycle:
             updated_at=updated_at,
             last_access_at=draft.last_access_at,
             access_count=draft.access_count,
+            event_time=draft.event_time,
         )
 
         try:
@@ -176,9 +194,23 @@ class MemoryLifecycle:
                 return item.id
         for item in items:
             if similar_enough(draft.content, item.content):
+                if len(draft.content.strip()) < len(item.content.strip()):
+                    # 「包含关系」也会被判为相似：用短内容覆盖长内容会永久丢掉细节。
+                    # 只刷新元数据（时间 + 重要度取大），正文保留更完整的旧版本。
+                    await self._memories.update_fields(
+                        item.id,
+                        updated_at=now,
+                        importance=max(float(item.importance), float(draft.importance)),
+                    )
+                    self._debug(
+                        "记忆 #%s 命中相似但新内容更短，保留原正文、只更新元数据", item.id
+                    )
+                    return item.id
                 await self._memories.update_fields(item.id, content=draft.content, updated_at=now)
                 try:
-                    await self.refresh_indexes(item.id, draft.content, now=now)
+                    await self.refresh_indexes(
+                        item.id, draft.content, now=now, scope=scope
+                    )
                 except Exception as exc:
                     self._warn("合并更新记忆 #%s 的索引失败：%s", item.id, exc)
                 self._info("记忆 #%s 命中相似内容，已合并更新（未新建）", item.id)
@@ -221,11 +253,16 @@ class MemoryLifecycle:
         if self._graph_indexer is None or scope is None:
             return
         try:
-            await self._graph_indexer.index_memory(
+            outcome = await self._graph_indexer.index_memory(
                 scope, memory_id=memory_id, content=content, now=now
             )
         except Exception as exc:  # 图谱失败只降级
             self._warn("图谱索引失败（memory=%s）：%s", memory_id, exc)
+            return
+        reason = str(getattr(outcome, "reason", "") or "")
+        if reason:
+            # 「没抽取到实体」与「已启用但配置错误」必须可区分，否则索引静默不生效。
+            self._debug("图谱未索引（memory=%s）：%s", memory_id, reason)
 
     def _vector_ready(self) -> bool:
         return bool(
@@ -272,6 +309,11 @@ class MemoryLifecycle:
                 await self._graph_indexer.clear_memories(ids)
             except Exception as exc:  # 图谱清理失败不影响状态变更
                 self._warn("图谱关联清理失败：%s", exc)
+        if self._tkg_cleaner is not None:
+            try:
+                await self._tkg_cleaner(list(ids))
+            except Exception as exc:  # 死边回收失败同样不影响状态变更
+                self._warn("时序图谱证据回收失败：%s", exc)
         return count
 
     async def purge_buffer(self, scopes: Sequence[MemoryScope], *, now: float | None = None) -> int:
@@ -393,16 +435,92 @@ class MemoryLifecycle:
                 break
         return stats
 
-    async def refresh_indexes(
-        self, memory_id: int, content: str, *, now: float | None = None
-    ) -> bool:
-        """重建**单条**记忆的索引（关键词 + 向量），用于面板编辑正文之后。
+    async def backfill_vectors(
+        self, *, now: float | None = None, batch: int = 200
+    ) -> dict[str, int]:
+        """为历史上缺向量的 active 记忆补建向量（只补缺失，不重算已有）。
 
-        与 ``reindex()`` 的区别：只处理这一条，不扫全表、不动图谱，避免「改一句话」
-        触发整作用域重新嵌入。
+        ``repair_incomplete_writes`` 只修「写日志未完成」的条目，管不到更早的
+        缺口——例如向量路中途才启用，之前的记忆永远不会被补上向量，语义召回
+        对它们整体失效。本方法按 ``memory_id`` keyset 分页扫描这些缺口逐条嵌入，
+        单条失败跳过（keyset 推进保证不会死循环），也不影响其余条目。
+        """
+        if not self._vector_ready():
+            return {"processed": 0, "backfilled": 0, "skipped": 0}
+        moment = now if now is not None else time.time()
+        stats = {"processed": 0, "backfilled": 0, "skipped": 0}
+        after_id = 0
+        limit = max(1, int(batch or 200))
+        while True:
+            try:
+                rows = await self._db.query(
+                    "SELECT m.id, m.content FROM memories m"
+                    " WHERE m.status='active' AND m.id > ?"
+                    " AND m.id NOT IN (SELECT memory_id FROM memory_vectors)"
+                    " ORDER BY m.id LIMIT ?",
+                    (after_id, limit),
+                )
+            except Exception as exc:
+                self._warn("向量回填查询失败，提前结束：%s", exc)
+                break
+            if not rows:
+                break
+            for row in rows:
+                memory_id = int(row["id"])
+                after_id = memory_id
+                stats["processed"] += 1
+                content = str(row["content"] or "").strip()
+                if not content:
+                    stats["skipped"] += 1
+                    continue
+                try:
+                    vector = await self._embedding.embed(content)  # type: ignore[union-attr]
+                except Exception as exc:
+                    stats["skipped"] += 1
+                    self._warn("记忆 %s 向量回填失败，跳过：%s", memory_id, exc)
+                    continue
+                if not vector:
+                    stats["skipped"] += 1
+                    continue
+                try:
+                    await self._vectors.upsert(
+                        memory_id,
+                        self._embedding.fingerprint(),  # type: ignore[union-attr]
+                        vector,
+                        at=moment,
+                    )
+                    stats["backfilled"] += 1
+                except Exception as exc:
+                    stats["skipped"] += 1
+                    self._warn("记忆 %s 向量写入失败，跳过：%s", memory_id, exc)
+            if len(rows) < limit:
+                break
+        if stats["backfilled"]:
+            self._info(
+                "向量回填完成：补齐 %d 条（处理 %d，跳过 %d）",
+                stats["backfilled"],
+                stats["processed"],
+                stats["skipped"],
+            )
+        return stats
+
+    async def refresh_indexes(
+        self,
+        memory_id: int,
+        content: str,
+        *,
+        now: float | None = None,
+        scope: MemoryScope | None = None,
+    ) -> bool:
+        """重建**单条**记忆的索引（关键词 + 向量 + 知识图谱），用于面板编辑正文之后。
+
+        与 ``reindex()`` 的区别：只处理这一条，不扫全表、不重新嵌入整个作用域。
 
         关键词必须写**分词后**的文本：``index_tokens`` 把入参原样写进 tokens 列，
         写原始正文会让 unicode61 把整段中文当成一个词，这条记忆此后基本检索不到。
+
+        ``scope`` 非空时同时重建图谱链接：只改正文不重建图，会让实体/关系与正文
+        长期不一致（旧实体仍指向这条记忆，新正文里的实体却永远进不了图）。
         """
         text = (content or "").strip()
         if not text:
@@ -419,6 +537,8 @@ class MemoryLifecycle:
                     vector,
                     at=moment,
                 )
+        if scope is not None:
+            await self._index_graph(scope, target, text, now=moment)
         return True
 
     async def reindex_keywords(self, *, clear: bool = False) -> dict[str, int]:
@@ -510,12 +630,36 @@ class MemoryLifecycle:
                 except Exception as exc:
                     self._warn("修复记忆 %s 索引失败：%s", memory_id, exc)
             await self._db.finish_write_op(op_id)
+        # 兜底：写日志在「INSERT 之后、记录 memory_id 之前」的窗口内崩溃时，日志里
+        # 没有可修复的 id，这条记忆会永久缺 FTS 索引（只有手工 reindex 能补）。
+        # 这里按「active 但索引表无对应行」反查，把窗口补上。
+        if self._config.fts_enabled and getattr(self._db, "fts_available", False):
+            try:
+                missing = await self._db.query(
+                    "SELECT m.id, m.content FROM memories m"
+                    " LEFT JOIN memory_index i ON i.rowid = m.id"
+                    " WHERE m.status='active' AND i.rowid IS NULL LIMIT ?",
+                    (max(1, int(limit)),),
+                )
+            except Exception as exc:
+                self._warn("扫描缺失关键词索引失败：%s", exc)
+                missing = []
+            for row in missing:
+                try:
+                    await self._memories.index_tokens(
+                        int(row["id"]), " ".join(tokenize(str(row["content"] or "")))
+                    )
+                    repaired += 1
+                except Exception as exc:
+                    self._warn("补齐记忆 %s 的关键词索引失败：%s", row["id"], exc)
+            if missing:
+                self._info("已补齐 %d 条缺失的关键词索引", len(missing))
         if repaired:
             self._info("已修复 %d 条中断的记忆写入", repaired)
         return repaired
 
     async def maintain(self, *, now: float | None = None) -> dict[str, Any]:
-        """综合维护入口（供调度器每日调用）：衰减 + 清理过期对话缓冲。"""
+        """综合维护入口（供调度器每日调用）：衰减 + 清理过期对话缓冲 + 清墓碑。"""
         moment = now if now is not None else time.time()
         stats: dict[str, Any] = dict(await self.run_decay(now=moment))
 
@@ -524,6 +668,11 @@ class MemoryLifecycle:
             scope = MemoryScope(ScopeType.parse(scope_type), scope_id)
             purged += await self.purge_buffer([scope], now=moment)
         stats["buffer_purged"] = purged
+
+        # 已消费的对话流水：归档不是删除，不清就会永久堆积（实测 1200 行墓碑）。
+        stats["archived_capture_purged"] = await self._memories.purge_archived_capture(
+            before=moment - _ARCHIVED_CAPTURE_RETENTION_DAYS * 86400.0
+        )
         return stats
 
     # ------------------------------------------------------------------ #
@@ -533,6 +682,10 @@ class MemoryLifecycle:
     def _info(self, message: str, *args: Any) -> None:
         if self._logger is not None:
             self._logger.info(message, *args)
+
+    def _debug(self, message: str, *args: Any) -> None:
+        if self._logger is not None and hasattr(self._logger, "debug"):
+            self._logger.debug(message, *args)
 
     def _warn(self, message: str, *args: Any) -> None:
         if self._logger is not None:

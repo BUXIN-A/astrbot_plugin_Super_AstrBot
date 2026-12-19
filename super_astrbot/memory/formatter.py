@@ -31,9 +31,25 @@ def format_date(timestamp: float, *, fmt: str = "%Y-%m-%d") -> str:
         return "未知时间"
 
 
+def _age_suffix(item: MemoryItem) -> str:
+    """事件的相对年龄标注：超过 2 天的记忆带上「N 天前」，防止模型把旧事当新事。
+
+    用 event_time（事件实际发生时刻）计算；缺省回落 created_at。
+    """
+    moment = float(getattr(item, "event_time", 0.0) or 0.0) or float(item.created_at or 0.0)
+    if not moment:
+        return ""
+    days = (time.time() - moment) / 86400.0
+    if days >= 60:
+        return f" · 约{days / 30:.0f}个月前"
+    if days >= 2:
+        return f" · {int(days)}天前"
+    return ""
+
+
 def format_memory_line(item: MemoryItem) -> str:
     """单条记忆的一行表示。"""
-    date = format_date(item.created_at)
+    date = format_date(item.created_at) + _age_suffix(item)
     label = SOURCE_LABELS.get(item.source, item.source or "记忆")
     content = truncate(item.content.replace("\n", " ").strip(), _LINE_MAX)
     return f"- ({date}｜{label}) {content}"
@@ -41,7 +57,7 @@ def format_memory_line(item: MemoryItem) -> str:
 
 def format_episode_block(item: MemoryItem) -> str:
     """叙事记忆的段落块表示：保留正文换行，让时间线与语气完整进入提示词。"""
-    date = format_date(item.created_at)
+    date = format_date(item.created_at) + _age_suffix(item)
     label = SOURCE_LABELS.get(item.source, item.source or "记忆")
     content = item.content.strip()
     return f"【{date}｜{label}】\n{content}"

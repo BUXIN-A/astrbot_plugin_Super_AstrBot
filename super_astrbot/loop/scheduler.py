@@ -221,6 +221,10 @@ class Scheduler:
         if abandoned:
             spec.skipped += 1
             if self._scope.is_stopped():
+                # scope 已停止：本次不会再执行，但调度点必须推进并落盘——
+                # 否则重启后当日任务仍被判为 due，等于重复触发（重复花模型调用）。
+                self._advance(spec, now)
+                await self._persist(spec)
                 return
             self._warn(
                 "任务 %s 被放弃（超时 %s 秒或令牌失效）",
@@ -228,20 +232,23 @@ class Scheduler:
                 f"{spec.timeout:.0f}" if spec.timeout else "未设置",
             )
 
-        spec.runs += 1
-        spec.last_run = now
         if error is not None:
             spec.failures += 1
             spec.last_error = error
             self._warn("任务 %s 执行失败：%s", spec.key, error)
 
+        self._advance(spec, now)
+        await self._persist(spec)
+
+    def _advance(self, spec: JobSpec, now: float) -> None:
+        """推进调度点（interval / daily 共用，含计数与时间戳）。"""
+        spec.runs += 1
+        spec.last_run = now
         if spec.kind == "interval":
             spec.next_run = now + max(1.0, spec.interval)
         else:
             spec.last_date = self._date_key(now)
             spec.next_run = self._next_daily_ts(spec, now)
-
-        await self._persist(spec)
 
     # ------------------------------------------------------------------ #
     # 时间计算

@@ -80,6 +80,15 @@ _ENERGY_STEP = 2
 _INTIMACY_STEP = 1.2
 """每次互动对该对象关系亲密度的增量（上限 100）。"""
 
+_MOOD_BASELINE = "平静"
+"""心情基线：长时间无互动时向它回归。"""
+
+_MOOD_MIN_INTENSITY = 0.55
+"""共情识别的情绪强度达到该值才感染心情，低强度信号不惊动心情。"""
+
+_MOOD_DRIFT_HOURS = 4.0
+"""安静超过该小时数后心情回归基线（情绪感染是暂时的）。"""
+
 
 class ForgeService:
     """三层人格（PersonaForge）服务。"""
@@ -239,6 +248,10 @@ class ForgeService:
                     elif state.energy_level < _ENERGY_BASELINE:
                         state.update_energy(min(drop // 2, _ENERGY_BASELINE - state.energy_level))
             state.update_energy(_ENERGY_STEP)
+            elapsed_hours = elapsed_days * 24.0
+            if elapsed_hours >= _MOOD_DRIFT_HOURS and state.current_mood != _MOOD_BASELINE:
+                # 安静数小时后心情回归基线：情绪感染是暂时的，不是人格切换。
+                state.update_mood(_MOOD_BASELINE)
             sender_id = str(getattr(view, "sender_id", "") or "")
             if sender_id:
                 info = state.relationship(sender_id)
@@ -248,6 +261,33 @@ class ForgeService:
                     info.history_summary = f"最近一次互动来自{name}"
             self._last_state_at = now
             await self._save_locked(reason="touch")
+
+    async def apply_emotion(self, mood: str, intensity: float) -> bool:
+        """情绪感染：共情管线识别到高强度情绪时，把心情推向同标签。
+
+        群聊氛围会带动她的状态——敢爱敢恨的画像需要心情真的会动；
+        低强度信号（随口的疑问、客套）不改变心情，避免被每条消息拨来拨去。
+        返回是否实际更新（保存进 ``fusion_state``）。
+        """
+        text = str(mood or "").strip()
+        if not text:
+            return False
+        try:
+            level = float(intensity or 0.0)
+        except (TypeError, ValueError):
+            return False
+        if level < _MOOD_MIN_INTENSITY:
+            return False
+        async with self._lock:
+            if self._profile is None:
+                await self._load_locked()
+            assert self._profile is not None
+            state = self._profile.dynamic_state
+            if state.current_mood == text:
+                return False
+            state.update_mood(text)
+            await self._save_locked(reason="mood")
+        return True
 
     # ------------------------------------------------------------------ #
     # 选择性双过程内省
@@ -307,7 +347,9 @@ class ForgeService:
         await self._record_event(
             kind="introspection",
             experience="monologue",
-            summary=f"{reason}｜{truncate(text, 80)}",
+            # 独白全文入库（上限 400 字）：演化轨迹弹窗要能读到完整独白，
+            # 之前只存前 80 字导致「显示不完整」。
+            summary=f"{reason}｜{truncate(text, 1200)}",
             deltas={},
             confidence=0.0,
         )
@@ -444,7 +486,7 @@ class ForgeService:
                     "",
                     "user",
                     "self",
-                    truncate(summary, 200),
+                    truncate(summary, 1200),
                     json.dumps(dict(deltas or {}), ensure_ascii=False),
                     float(confidence or 0.0),
                     self._clock(),

@@ -292,9 +292,19 @@
           <div class="card">
             <h2 data-i18n="forge.layerCore">① 核心特质（认知与特质）</h2>
             <div class="form-grid">
-              <label class="field"><span data-i18n="forge.mbti">MBTI</span><input type="text" id="pf-mbti" placeholder="INFJ-T" /></label>
+              <label class="field" id="pf-mbti-field">
+                <span data-i18n="forge.mbti">MBTI</span>
+                <select id="pf-mbti"></select>
+              </label>
+              <label class="field grow" id="pf-mbti-custom-field" hidden>
+                <span data-i18n="forge.mbtiCustom">自定义 MBTI</span>
+                <input type="text" id="pf-mbti-custom" placeholder="INFJ-T" maxlength="16" />
+              </label>
               <label class="field"><span data-i18n="forge.defense">防御机制</span><select id="pf-defense"></select></label>
             </div>
+            <p class="muted" data-i18n="forge.mbtiHint">
+              选择 16 型会按四个维度预置下方大五人格滑块的基准值；再微调任意滑块即自动切换为「自定义」，不会被类型覆盖。
+            </p>
             <div id="pf-core"></div>
             <div class="form-grid">
               <label class="field grow"><span data-i18n="forge.values">价值观（逗号分隔）</span><input type="text" id="pf-values" placeholder="真诚, 好奇, 分寸感" /></label>
@@ -348,7 +358,7 @@
             <div class="filter-bar">
               <label class="field grow">
                 <span data-i18n="persona.umo">会话 UMO（可选）</span>
-                <input type="text" id="pn-umo" placeholder="aiocqhttp:GroupMessage:1081062427" />
+                <input type="text" id="pn-umo" placeholder="aiocqhttp:GroupMessage:123456789" />
               </label>
               <button class="btn primary" id="pn-query" data-i18n="action.query">查询</button>
             </div>
@@ -370,34 +380,52 @@
 
         <!-- ⑤ 演化轨迹 -->
         <section class="page" id="page-persona-evolution">
-          <div class="card">
-            <div class="panel-head">
-              <h2 data-i18n="evolution.title">人格演化轨迹（character-sim）</h2>
-              <div class="row">
-                <button class="btn ghost" id="pe-reload" data-i18n="action.query">查询</button>
-                <button class="btn ghost danger-soft" id="pe-reset" data-i18n="evolution.resetEvents">清空轨迹</button>
+          <div class="evo-top">
+            <div class="card evo-radar-card">
+              <div class="panel-head">
+                <h2 data-i18n="evolution.radar">9 轴人格雷达</h2>
+                <span class="muted mono" id="pe-radar-meta">—</span>
               </div>
+              <div class="chart-box evo-radar-box">
+                <svg class="chart evo-radar" id="pe-radar" viewBox="0 0 560 560" preserveAspectRatio="xMidYMid meet"></svg>
+              </div>
+              <p class="muted" data-i18n="evolution.radarHint">
+                5 个大五轴 + 3 个派生轴（温暖 / 果断 / 幽默）+ 兴趣广度；派生轴是线性折算，不额外引入自由度。
+              </p>
             </div>
-            <p class="muted" data-i18n="evolution.hint">
-              每轮互动按经验类型（冲突 / 脆弱 / 连接 / 成功…）施加微量特质漂移（单轮上限 0.03），长期累积成人物弧光。
-            </p>
-            <div class="kv-grid" id="pe-meta"></div>
+            <div class="card evo-overview-card">
+              <div class="panel-head">
+                <h2 data-i18n="evolution.overview">演化概览（character-sim）</h2>
+                <div class="row">
+                  <button class="btn ghost" id="pe-reload" data-i18n="action.query">查询</button>
+                  <button class="btn ghost danger-soft" id="pe-reset" data-i18n="evolution.resetEvents">清空轨迹</button>
+                </div>
+              </div>
+              <p class="muted" data-i18n="evolution.hint">
+                每轮互动按经验类型（冲突 / 脆弱 / 连接 / 成功…）施加微量特质漂移（单轮上限 0.03），长期累积成人物弧光。
+              </p>
+              <div class="kv-grid" id="pe-meta"></div>
+            </div>
           </div>
-          <div class="card">
-            <h2 data-i18n="evolution.radar">9 轴人格雷达</h2>
-            <div class="chart-box"><svg class="chart" id="pe-radar" viewBox="0 0 360 320" preserveAspectRatio="xMidYMid meet"></svg></div>
-            <p class="muted" data-i18n="evolution.radarHint">
-              5 个大五轴 + 3 个派生轴（温暖 / 果断 / 幽默）+ 兴趣广度；派生轴是线性折算，不额外引入自由度。
-            </p>
-          </div>
-          <div class="card">
-            <h2 data-i18n="evolution.drift">漂移曲线（按日）</h2>
-            <div class="chart-box"><svg class="chart" id="pe-drift" viewBox="0 0 800 240" preserveAspectRatio="none"></svg></div>
+          <div class="card evo-drift-card">
+            <div class="panel-head">
+              <h2 data-i18n="evolution.drift">漂移曲线（按日累计）</h2>
+              <span class="muted" id="pe-drift-meta">—</span>
+            </div>
+            <div class="chart-box chart-box-tall">
+              <svg class="chart" id="pe-drift" viewBox="0 0 800 250" preserveAspectRatio="xMidYMid meet"></svg>
+            </div>
             <div class="legend" id="pe-drift-legend"></div>
           </div>
-          <div class="card">
-            <h2 data-i18n="evolution.timeline">里程碑与事件时间线</h2>
-            <div class="tl" id="pe-timeline"></div>
+          <div class="card evo-trajectory-card">
+            <div class="panel-head">
+              <h2 data-i18n="evolution.trajectory">人格演化轨迹</h2>
+              <span class="muted" id="pe-timeline-meta">—</span>
+            </div>
+            <p class="muted" data-i18n="evolution.trajectoryHint">
+              按时间倒序记录里程碑与事件；漂移量是这一轮互动对特质轴的累计影响。
+            </p>
+            <div class="tl tl-stream tl-rail" id="pe-timeline"></div>
           </div>
         </section>
 
@@ -436,7 +464,7 @@
               <div class="form-grid">
                 <label class="field"><span data-i18n="styleSamples.relation">关系类型</span><input type="text" id="ss-relation" placeholder="挚友/互怼" /></label>
                 <label class="field"><span data-i18n="styleSamples.tone">语气</span><input type="text" id="ss-tone" placeholder="毒舌互怼 / 温柔倾听 / 专业简洁" /></label>
-                <label class="field"><span data-i18n="styleSamples.address">称呼</span><input type="text" id="ss-address" placeholder="阿柯" /></label>
+                <label class="field"><span data-i18n="styleSamples.address">称呼</span><input type="text" id="ss-address" placeholder="小明" /></label>
                 <label class="field grow"><span data-i18n="styleSamples.topics">话题（逗号分隔）</span><input type="text" id="ss-topics" placeholder="游戏, 考研" /></label>
                 <label class="field grow"><span data-i18n="styleSamples.taboo">禁忌（逗号分隔）</span><input type="text" id="ss-taboo" placeholder="煽情" /></label>
               </div>
@@ -503,7 +531,7 @@
                 </label>
                 <label class="field grow">
                   <span data-i18n="persona.umo">会话 UMO（可选）</span>
-                  <input type="text" id="rv-umo" placeholder="aiocqhttp:GroupMessage:1081062427" />
+                  <input type="text" id="rv-umo" placeholder="aiocqhttp:GroupMessage:123456789" />
                 </label>
                 <button class="btn primary" id="rv-search" data-i18n="action.query">查询</button>
               </div>
@@ -536,7 +564,7 @@
                 <span data-i18n="filter.status">状态</span>
                 <select id="mem-status">
                   <option value="all" data-i18n="filter.all">全部</option>
-                  <option value="active" data-i18n="status.active">正式</option>
+                  <option value="active" data-i18n="status.active" selected>正式</option>
                   <option value="buffered" data-i18n="status.buffered">缓冲</option>
                   <option value="archived" data-i18n="status.archived">归档</option>
                   <option value="forgotten" data-i18n="status.forgotten">已遗忘</option>
@@ -545,7 +573,7 @@
               <label class="field">
                 <span data-i18n="filter.kind">类型</span>
                 <select id="mem-kind">
-                  <option value="" data-i18n="filter.all">全部</option>
+                  <option value="" data-i18n="filter.all" selected>全部</option>
                   <option value="fact">fact</option>
                   <option value="insight">insight</option>
                   <option value="preference">preference</option>
@@ -604,7 +632,7 @@
               </label>
               <label class="field grow">
                 <span data-i18n="recall.umo">会话 UMO（可选）</span>
-                <input type="text" id="recall-umo" placeholder="aiocqhttp:GroupMessage:1081062427" />
+                <input type="text" id="recall-umo" placeholder="aiocqhttp:GroupMessage:123456789" />
               </label>
               <label class="field">
                 <span data-i18n="recall.sender">发送者过滤</span>
@@ -627,6 +655,26 @@
         <!-- ⑨ 图谱（TKG） -->
         <section class="page" id="page-graph">
           <div class="card">
+            <h2 data-i18n="graph.canvas">图谱可视化</h2>
+            <div class="graph-stage">
+              <canvas id="gp-canvas"></canvas>
+              <div class="graph-hud" id="gp-stats">—</div>
+              <div class="graph-tools" role="group" aria-label="图谱视图">
+                <button type="button" class="graph-tool" id="gp-zoom-in" title="放大" aria-label="放大">＋</button>
+                <button type="button" class="graph-tool" id="gp-zoom-out" title="缩小" aria-label="缩小">－</button>
+                <button type="button" class="graph-tool" id="gp-fit" title="适配视图" aria-label="适配视图">⤢</button>
+              </div>
+              <div class="graph-tip" id="gp-tip" hidden></div>
+            </div>
+            <div class="legend" id="gp-legend">
+              <span class="legend-chip" data-recency><i class="edge recent"></i><span data-i18n="graph.edgeRecent">近 7 天</span></span>
+              <span class="legend-chip" data-recency><i class="edge normal"></i><span data-i18n="graph.edgeNormal">较早</span></span>
+              <span class="legend-chip" data-recency><i class="edge stale"></i><span data-i18n="graph.edgeStale">超过 30 天</span></span>
+              <span data-legend-types style="display: contents"></span>
+            </div>
+            <p class="muted" data-i18n="graph.layout">散点关系图 · 滚轮缩放 · 拖拽平移</p>
+          </div>
+          <div class="card">
             <h2 data-i18n="graph.title">记忆图谱（TKG 时序）</h2>
             <p class="muted" data-i18n="graph.hint">
               实体与关系从长期记忆中抽取并按作用域隔离；时序图层额外携带时间语义与证据链（来源引用）。
@@ -634,7 +682,7 @@
             <div class="filter-bar">
               <label class="field grow">
                 <span data-i18n="graph.umo">会话 UMO（可选）</span>
-                <input type="text" id="gp-umo" placeholder="aiocqhttp:GroupMessage:1081062427" />
+                <input type="text" id="gp-umo" placeholder="aiocqhttp:GroupMessage:123456789" />
               </label>
               <label class="field">
                 <span data-i18n="graph.limit">节点上限</span>
@@ -655,19 +703,6 @@
               <button class="btn ghost" id="gp-rebuild" data-i18n="graph.rebuild">重建时序图谱</button>
             </div>
             <div class="muted" id="gp-meta"></div>
-          </div>
-          <div class="card">
-            <h2 data-i18n="graph.canvas">图谱可视化</h2>
-            <div class="graph-stage">
-              <canvas id="gp-canvas"></canvas>
-              <div class="graph-tip" id="gp-tip" hidden></div>
-            </div>
-            <div class="legend">
-              <span><i class="edge recent"></i><span data-i18n="graph.edgeRecent">近 7 天</span></span>
-              <span><i class="edge normal"></i><span data-i18n="graph.edgeNormal">较早</span></span>
-              <span><i class="edge stale"></i><span data-i18n="graph.edgeStale">超过 30 天</span></span>
-            </div>
-            <p class="muted" data-i18n="graph.layout">环形布局 · 滚轮缩放 · 拖拽平移</p>
           </div>
           <div class="card">
             <div class="panel-head">
@@ -744,10 +779,10 @@
                   <option value="session" data-i18n="worldbook.scopeSession">指定会话</option>
                 </select>
               </label>
-              <label class="field grow"><span data-i18n="worldbook.scopeId">作用域标识（群友 ID / UMO）</span><input type="text" id="wb-scope-id" placeholder="3186805099" /></label>
+              <label class="field grow"><span data-i18n="worldbook.scopeId">作用域标识（群友 ID / UMO）</span><input type="text" id="wb-scope-id" placeholder="10001" /></label>
               <label class="field"><span data-i18n="worldbook.enabled">启用</span><select id="wb-enabled"><option value="1" data-i18n="worldbook.on">启用</option><option value="0" data-i18n="worldbook.off">停用</option></select></label>
             </div>
-            <label class="field"><span data-i18n="worldbook.content">注入内容</span><textarea id="wb-content" rows="3" placeholder="某校 AI 实验室，阿柯所在"></textarea></label>
+            <label class="field"><span data-i18n="worldbook.content">注入内容</span><textarea id="wb-content" rows="3" placeholder="某校 AI 实验室，小明所在"></textarea></label>
             <div class="muted" id="wb-editor-meta">—</div>
             <div class="table-wrap" id="wb-table"></div>
           </div>
@@ -760,6 +795,7 @@
               <h2 data-i18n="empathy.title">三阶段共情（CogEmp）</h2>
               <div class="row">
                 <button class="btn ghost" id="ep-reload" data-i18n="action.query">查询</button>
+                <button class="btn ghost" id="ep-edit" data-i18n="empathy.editSettings">侧滑编辑设置</button>
                 <button class="btn primary" id="ep-save" data-i18n="action.save">保存设置</button>
               </div>
             </div>
@@ -797,7 +833,10 @@
             </div>
           </div>
           <div class="card">
-            <h2 data-i18n="empathy.log">最近共情事件</h2>
+            <div class="panel-head">
+              <h2 data-i18n="empathy.log">最近共情事件</h2>
+              <span class="muted" data-i18n="empathy.logHint">点任意一行打开侧滑详情</span>
+            </div>
             <div class="table-wrap" id="ep-log"></div>
           </div>
         </section>
@@ -834,7 +873,7 @@
                   <option value="forecast" data-i18n="proactive.kindForecast">前瞻关怀</option>
                 </select>
               </label>
-              <label class="field grow"><span data-i18n="proactive.umo">目标会话（UMO）</span><input type="text" id="pq-umo" placeholder="aiocqhttp:GroupMessage:1081062427" /></label>
+              <label class="field grow"><span data-i18n="proactive.umo">目标会话（UMO）</span><input type="text" id="pq-umo" placeholder="aiocqhttp:GroupMessage:123456789" /></label>
               <label class="field"><span data-i18n="proactive.dueIn">延迟（小时）</span><input type="number" id="pq-due-hours" value="24" min="1" max="720" /></label>
             </div>
             <label class="field"><span data-i18n="proactive.content">内容</span><textarea id="pq-content" rows="2" placeholder="答辩完问问进展"></textarea></label>

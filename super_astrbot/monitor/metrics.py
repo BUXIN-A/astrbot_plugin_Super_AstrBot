@@ -18,7 +18,7 @@
 from __future__ import annotations
 
 import time
-from typing import Any, Callable
+from typing import Any, Callable, Mapping, Sequence
 
 from ..spec.scopes import MemoryScope
 
@@ -216,6 +216,34 @@ class MetricRecorder:
     def pending(self) -> int:
         """待落盘行数。"""
         return len(self._pending)
+
+    def requeue(self, rows: Sequence[Mapping[str, Any]]) -> int:
+        """落盘失败时把整批行合并回内存桶，等下次重试。
+
+        前提是仓储的 ``bump_many`` 为原子写（失败即零写入），否则已写入的行会被
+        重复累加。``last_value`` 只在桶内尚无更新值时才回填，避免旧快照覆盖新读数。
+        """
+        restored = 0
+        for row in rows or ():
+            try:
+                key = (
+                    int(row["bucket_ts"]),
+                    str(row["metric"]),
+                    str(row.get("scope_type") or ""),
+                    str(row.get("scope_id") or ""),
+                )
+            except (KeyError, TypeError, ValueError):
+                continue
+            entry = self._pending.get(key)
+            if entry is None:
+                entry = {"count": 0.0, "total": 0.0, "last_value": 0.0}
+                self._pending[key] = entry
+                entry["last_value"] = float(row.get("last_value") or 0.0)
+            entry["count"] += float(row.get("count") or 0)
+            entry["total"] += float(row.get("total") or 0.0)
+            restored += 1
+        self._trim_if_needed()
+        return restored
 
     # ------------------------------------------------------------------ #
     # 读快照
